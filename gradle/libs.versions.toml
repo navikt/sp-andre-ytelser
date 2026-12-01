@@ -15,11 +15,11 @@ smiley4-schema-kenerator = "2.7.2"
 [libraries]
 flyway-database-postgresql = { module = "org.flywaydb:flyway-database-postgresql", version.ref = "flyway" }
 hikaricp = "com.zaxxer:HikariCP:7.1.0"
-cloud-sql-postgres-socket-factory = "com.google.cloud.sql:postgres-socket-factory:1.31.0"
+cloud-sql-postgres-socket-factory = "com.google.cloud.sql:postgres-socket-factory:1.31.1"
 kotliquery = "com.github.seratch:kotliquery:1.9.1"
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization-json" }
-postgresql = "org.postgresql:postgresql:42.7.14"
+postgresql = "org.postgresql:postgresql:42.7.15"
 rapids-and-rivers = "com.github.navikt:rapids-and-rivers:2026111908531795074794"
 sykepengerLibs-ktor-auth = { module = "no.nav.sykepenger.libs:ktor-auth", version.ref = "sykepengerLibs" }
 sykepengerLibs-leader-election = { module = "no.nav.sykepenger.libs:leader-election", version.ref = "sykepengerLibs" }
