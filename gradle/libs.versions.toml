@@ -1,8 +1,8 @@
 [versions]
 flyway = "13.13.0"
-tbd-libs = "20261125.1015"
-sykepengerGradlePlugins = "20261129.0010"
-sykepengerLibs = "20261120.1340"
+tbd-libs = "20261201.1510"
+sykepengerGradlePlugins = "20261202.0800"
+sykepengerLibs = "20261201.1521"
 testcontainers = "2.0.5"
 ktor = "3.6.1"
 kotlinx-coroutines = "1.11.0"
@@ -34,7 +34,7 @@ ktor-server-content-negotiation = { module = "io.ktor:ktor-server-content-negoti
 ktor-server-status-pages = { module = "io.ktor:ktor-server-status-pages", version.ref = "ktor" }
 ktor-serialization-jackson3 = { module = "io.ktor:ktor-serialization-jackson3", version.ref = "ktor" }
 ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
-mock-oauth2-server = "no.nav.security:mock-oauth2-server:7.0.1"
+mock-oauth2-server = "no.nav.security:mock-oauth2-server:7.0.2"
 smiley4-ktor-openapi = { module = "io.github.smiley4:ktor-openapi", version.ref = "smiley4-ktor-openapi-tools" }
 smiley4-ktor-swagger-ui = { module = "io.github.smiley4:ktor-swagger-ui", version.ref = "smiley4-ktor-openapi-tools" }
 smiley4-schema-kenerator-core = { module = "io.github.smiley4:schema-kenerator-core", version.ref = "smiley4-schema-kenerator" }
