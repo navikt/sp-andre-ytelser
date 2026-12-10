@@ -36,6 +36,10 @@ spec:
   replicas:
     min: 2
     max: 8
+  # Midlertidig: V008 gjør om data_json, så ingen gamle pods skal kjøre mens migreringen går (navikt/sas-issues#615).
+  # Sett tilbake til RollingUpdate når V008 er deployet i prod.
+  strategy:
+    type: Recreate
   azure:
     application:
       enabled: true
