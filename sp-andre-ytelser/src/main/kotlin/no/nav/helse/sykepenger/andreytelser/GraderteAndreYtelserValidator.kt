@@ -5,6 +5,9 @@ object GraderteAndreYtelserValidator {
         if (dager.isEmpty()) {
             return Resultat.ManglerEndringer
         }
+        if (dager.map { it.dato }.toSet().size != dager.size) {
+            return Resultat.OverlappendeDatoer
+        }
         return dager.firstNotNullOfOrNull(::validerDag) ?: Resultat.OK
     }
 
@@ -45,5 +48,7 @@ object GraderteAndreYtelserValidator {
         data object YtelserManglerTrekk : Resultat
 
         data object ManglerBegrunnelse : Resultat
+
+        data object OverlappendeDatoer : Resultat
     }
 }

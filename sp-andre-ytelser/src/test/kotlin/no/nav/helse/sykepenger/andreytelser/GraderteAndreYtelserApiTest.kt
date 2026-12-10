@@ -61,13 +61,13 @@ internal class GraderteAndreYtelserApiTest {
     fun `henter graderte andre ytelser med dagene og eventene`() {
         val organisasjonsnummer = lagOrganisasjonsnummer()
         val graderteAndreYtelser =
-            GraderteAndreYtelser.ny(
+            lagGraderteAndreYtelser(
                 id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.ARBEIDSTAKER, organisasjonsnummer),
                 dager = listOf(dag(12 sep 2024), dag(13 sep 2024)),
                 saksbehandlerIdent = NavIdent(saksbehandlerIdent),
             )
         graderteAndreYtelser.endre(
-            dager = listOf(dag(13 sep 2024, svangerskapspenger = 50, sykdomsgrad = 30, arbeidsgrad = 20, begrunnelse = "ny dokumentasjon")),
+            endringer = endringerFraDager(listOf(dag(13 sep 2024, svangerskapspenger = 50, sykdomsgrad = 30, arbeidsgrad = 20, begrunnelse = "ny dokumentasjon"))),
             saksbehandlerIdent = NavIdent(saksbehandlerIdent),
         )
         lagre(graderteAndreYtelser)
@@ -82,14 +82,14 @@ internal class GraderteAndreYtelserApiTest {
               {
                 "yrkesaktivitet": "ARBEIDSTAKER",
                 "organisasjonsnummer": "$organisasjonsnummer",
-                "versjon": "${andreEvent.versjon}",
+                "versjon": "${andreEvent.versjonId.verdi}",
                 "dager": [
                   { "dato": "2024-09-12", "andreYtelserGrader": { "SVANGERSKAPSPENGER": 66 }, "sykdomsgrad": 34, "arbeidsgrad": 0, "sykdomsgradFørFordeling": 100, "begrunnelse": "en begrunnelse" },
                   { "dato": "2024-09-13", "andreYtelserGrader": { "SVANGERSKAPSPENGER": 50 }, "sykdomsgrad": 30, "arbeidsgrad": 20, "sykdomsgradFørFordeling": 80, "begrunnelse": "ny dokumentasjon" }
                 ],
                 "events": [
                   {
-                    "versjon": "${førsteEvent.versjon}",
+                    "versjon": "${førsteEvent.versjonId.verdi}",
                     "utfortAvSaksbehandlerIdent": "$saksbehandlerIdent",
                     "dager": [
                       {
@@ -103,7 +103,7 @@ internal class GraderteAndreYtelserApiTest {
                     ]
                   },
                   {
-                    "versjon": "${andreEvent.versjon}",
+                    "versjon": "${andreEvent.versjonId.verdi}",
                     "utfortAvSaksbehandlerIdent": "$saksbehandlerIdent",
                     "dager": [
                       {
@@ -158,17 +158,20 @@ internal class GraderteAndreYtelserApiTest {
     fun `henter fordelingen og hendelsene slik de var i en tidligere versjon`() {
         val organisasjonsnummer = lagOrganisasjonsnummer()
         val graderteAndreYtelser =
-            GraderteAndreYtelser.ny(
+            lagGraderteAndreYtelser(
                 id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.ARBEIDSTAKER, organisasjonsnummer),
                 dager = listOf(dag(12 sep 2024)),
                 saksbehandlerIdent = NavIdent(saksbehandlerIdent),
             )
         graderteAndreYtelser.endre(
-            dager = listOf(dag(12 sep 2024, svangerskapspenger = 50, sykdomsgrad = 30, arbeidsgrad = 20, begrunnelse = "ny dokumentasjon")),
+            endringer = endringerFraDager(listOf(dag(12 sep 2024, svangerskapspenger = 50, sykdomsgrad = 30, arbeidsgrad = 20, begrunnelse = "ny dokumentasjon"))),
             saksbehandlerIdent = NavIdent(saksbehandlerIdent),
         )
         lagre(graderteAndreYtelser)
-        val førsteVersjon = graderteAndreYtelser.events.first().versjon
+        val førsteVersjon =
+            graderteAndreYtelser.events
+                .first()
+                .versjonId.verdi
 
         val response = hentVersjon(førsteVersjon.toString())
 
@@ -204,14 +207,14 @@ internal class GraderteAndreYtelserApiTest {
     @Test
     fun `henter siste versjon med alle hendelsene`() {
         val graderteAndreYtelser = ny(GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.FRILANS, null), dag(12 sep 2024))
-        graderteAndreYtelser.endre(listOf(dag(12 sep 2024, sykdomsgrad = 30, arbeidsgrad = 4)), NavIdent(saksbehandlerIdent))
+        graderteAndreYtelser.endre(endringerFraDager(listOf(dag(12 sep 2024, sykdomsgrad = 30, arbeidsgrad = 4))), NavIdent(saksbehandlerIdent))
         lagre(graderteAndreYtelser)
 
-        val response = hentVersjon(graderteAndreYtelser.versjon.toString())
+        val response = hentVersjon(graderteAndreYtelser.gjeldendeVersjonId.toString())
 
         assertEquals(HttpStatusCode.OK, response.status)
         val body = jacksonObjectMapper().readTree(response.body)
-        assertEquals(graderteAndreYtelser.versjon.toString(), body["versjon"].asString())
+        assertEquals(graderteAndreYtelser.gjeldendeVersjonId.toString(), body["versjon"].asString())
         assertEquals(30, body["dager"][0]["sykdomsgrad"].asInt())
         assertEquals(2, body["events"].size())
     }
@@ -229,7 +232,7 @@ internal class GraderteAndreYtelserApiTest {
         val annenPersonsYtelser = ny(GraderteAndreYtelserId(annenPerson, Yrkesaktivitetstype.FRILANS, null), dag(12 sep 2024))
         lagre(annenPersonsYtelser)
 
-        assertEquals(HttpStatusCode.NotFound, hentVersjon(annenPersonsYtelser.versjon.toString()).status)
+        assertEquals(HttpStatusCode.NotFound, hentVersjon(annenPersonsYtelser.gjeldendeVersjonId.toString()).status)
     }
 
     @Test
@@ -242,7 +245,7 @@ internal class GraderteAndreYtelserApiTest {
         val graderteAndreYtelser = ny(GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.FRILANS, null), dag(12 sep 2024))
         lagre(graderteAndreYtelser)
 
-        assertEquals(HttpStatusCode.Forbidden, hentVersjon(graderteAndreYtelser.versjon.toString(), grupper = emptyList()).status)
+        assertEquals(HttpStatusCode.Forbidden, hentVersjon(graderteAndreYtelser.gjeldendeVersjonId.toString(), grupper = emptyList()).status)
     }
 
     private data class Svar(
@@ -290,7 +293,7 @@ internal class GraderteAndreYtelserApiTest {
     private fun ny(
         id: GraderteAndreYtelserId,
         dag: GraderteAndreYtelserDag,
-    ) = GraderteAndreYtelser.ny(id, listOf(dag), NavIdent(saksbehandlerIdent))
+    ) = lagGraderteAndreYtelser(id, listOf(dag), NavIdent(saksbehandlerIdent))
 
     private fun dag(
         dato: LocalDate,

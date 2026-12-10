@@ -8,9 +8,8 @@ import no.nav.sykepenger.libs.ktor.auth.NavIdent
 import org.intellij.lang.annotations.Language
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import tools.jackson.module.kotlin.readValue
-import java.time.Instant
+import java.sql.SQLException
 import java.time.LocalDate
-import java.util.UUID
 
 internal class PostgresGraderteAndreYtelserRepository(
     private val session: Session,
@@ -20,12 +19,12 @@ internal class PostgresGraderteAndreYtelserRepository(
         val sql = """
             SELECT * FROM graderte_andre_ytelser_events
             WHERE fødselsnummer = :fodselsnummer
-            ORDER BY versjon
+            ORDER BY sekvensnummer
         """
         return session
-            .run(queryOf(sql, mapOf("fodselsnummer" to identitetsnummer.value)).map { it.tilIdOgEvent() }.asList)
-            .groupBy(keySelector = { it.first }, valueTransform = { it.second })
-            .map { (id, events) -> GraderteAndreYtelser.fraLagring(id, events) }
+            .run(queryOf(sql, mapOf("fodselsnummer" to identitetsnummer.value)).map { it.tilEvent() }.asList)
+            .groupBy { it.graderteAndreYtelserId }
+            .map { (_, events) -> GraderteAndreYtelser.fraLagring(events) }
     }
 
     override fun finn(id: GraderteAndreYtelserId): GraderteAndreYtelser? {
@@ -35,7 +34,7 @@ internal class PostgresGraderteAndreYtelserRepository(
             WHERE fødselsnummer = :fodselsnummer
               AND yrkesaktivitetstype = :yrkesaktivitetstype
               AND organisasjonsnummer IS NOT DISTINCT FROM :organisasjonsnummer
-            ORDER BY versjon
+            ORDER BY sekvensnummer
         """
         return session
             .run(
@@ -46,12 +45,12 @@ internal class PostgresGraderteAndreYtelserRepository(
                         "yrkesaktivitetstype" to id.yrkesaktivitet.tilDb().name,
                         "organisasjonsnummer" to id.organisasjonsnummer,
                     ),
-                ).map { it.tilIdOgEvent().second }.asList,
+                ).map { it.tilEvent() }.asList,
             ).takeUnless { it.isEmpty() }
-            ?.let { events -> GraderteAndreYtelser.fraLagring(id, events) }
+            ?.let(GraderteAndreYtelser::fraLagring)
     }
 
-    override fun finnForVersjon(versjon: UUID): GraderteAndreYtelser? {
+    override fun finnForVersjon(versjonId: GraderteAndreYtelserVersjonId): GraderteAndreYtelser? {
         @Language("PostgreSQL")
         val sql = """
             SELECT alle.* FROM graderte_andre_ytelser_events alle
@@ -59,129 +58,101 @@ internal class PostgresGraderteAndreYtelserRepository(
               ON valgt.fødselsnummer = alle.fødselsnummer
              AND valgt.yrkesaktivitetstype = alle.yrkesaktivitetstype
              AND valgt.organisasjonsnummer IS NOT DISTINCT FROM alle.organisasjonsnummer
-            WHERE valgt.versjon = :versjon
+            WHERE valgt.versjon_id = :versjon_id
+              AND alle.sekvensnummer <= valgt.sekvensnummer
+            ORDER BY alle.sekvensnummer
         """
-        val idOgEvents = session.run(queryOf(sql, mapOf("versjon" to versjon)).map { it.tilIdOgEvent() }.asList)
-        return idOgEvents
-            .firstOrNull()
-            ?.let { (id, _) -> GraderteAndreYtelser.fraLagring(id, idOgEvents.map { it.second }) }
-            ?.tilstandVedVersjon(versjon)
+        return session
+            .run(queryOf(sql, mapOf("versjon_id" to versjonId.verdi)).map { it.tilEvent() }.asList)
+            .takeUnless { it.isEmpty() }
+            ?.let(GraderteAndreYtelser::fraLagring)
     }
 
     override fun lagre(graderteAndreYtelser: GraderteAndreYtelser) {
         @Language("PostgreSQL")
         val sql = """
             INSERT INTO graderte_andre_ytelser_events (
-              versjon, fødselsnummer, yrkesaktivitetstype, organisasjonsnummer, tidspunkt,
-              utført_av_saksbehandler_ident, data_json
+              versjon_id, handling_id, sekvensnummer, fødselsnummer, yrkesaktivitetstype, organisasjonsnummer,
+              tidspunkt, utført_av_saksbehandler_ident, data_json
             )
             VALUES (
-              :versjon, :fodselsnummer, :yrkesaktivitetstype, :organisasjonsnummer, :tidspunkt,
-              :utfort_av_saksbehandler_ident, :data_json::jsonb
+              :versjon_id, :handling_id, :sekvensnummer, :fodselsnummer, :yrkesaktivitetstype, :organisasjonsnummer,
+              :tidspunkt, :utfort_av_saksbehandler_ident, :data_json::jsonb
             )
-            ON CONFLICT (versjon) DO NOTHING
+            ON CONFLICT (versjon_id) DO NOTHING
         """
-        val id = graderteAndreYtelser.id
         graderteAndreYtelser.events.forEach { event ->
-            session.run(
-                queryOf(
-                    sql,
-                    mapOf(
-                        "versjon" to event.versjon,
-                        "fodselsnummer" to id.identitetsnummer.value,
-                        "yrkesaktivitetstype" to id.yrkesaktivitet.tilDb().name,
-                        "organisasjonsnummer" to id.organisasjonsnummer,
-                        "tidspunkt" to event.tidspunkt,
-                        "utfort_av_saksbehandler_ident" to event.utførtAvSaksbehandlerIdent.value,
-                        "data_json" to objectMapper.writeValueAsString(DbEventData(event.dager.map { it.tilDb() })),
-                    ),
-                ).asUpdate,
-            )
+            val id = event.graderteAndreYtelserId
+            try {
+                session.run(
+                    queryOf(
+                        sql,
+                        mapOf(
+                            "versjon_id" to event.versjonId.verdi,
+                            "handling_id" to event.handlingId.verdi,
+                            "sekvensnummer" to event.sekvensnummer,
+                            "fodselsnummer" to id.identitetsnummer.value,
+                            "yrkesaktivitetstype" to id.yrkesaktivitet.tilDb().name,
+                            "organisasjonsnummer" to id.organisasjonsnummer,
+                            "tidspunkt" to event.tidspunkt,
+                            "utfort_av_saksbehandler_ident" to event.utførtAvSaksbehandlerIdent.value,
+                            "data_json" to objectMapper.writeValueAsString(DbEventData(event.endringer.map { it.tilDb() })),
+                        ),
+                    ).asUpdate,
+                )
+            } catch (e: SQLException) {
+                if (e.sqlState == UNIQUE_VIOLATION) throw SamtidigEndringException(e)
+                throw e
+            }
         }
     }
 
-    private fun Row.tilIdOgEvent(): Pair<GraderteAndreYtelserId, GraderteAndreYtelserEvent> {
-        val id =
-            GraderteAndreYtelserId(
-                identitetsnummer = Identitetsnummer(string("fødselsnummer")),
-                yrkesaktivitet = DbYrkesaktivitetstype.valueOf(string("yrkesaktivitetstype")).tilDomene(),
-                organisasjonsnummer = stringOrNull("organisasjonsnummer"),
-            )
+    private fun Row.tilEvent(): SaksbehandlerEndretGraderteAndreYtelserEvent {
         val data = objectMapper.readValue<DbEventData>(string("data_json"))
-        val event =
-            GraderteAndreYtelserEvent(
-                versjon = uuid("versjon"),
-                tidspunkt = instant("tidspunkt"),
-                utførtAvSaksbehandlerIdent = NavIdent(string("utført_av_saksbehandler_ident")),
-                dager = data.dager.map { it.tilDomene() },
-            )
-        return id to event
+        return SaksbehandlerEndretGraderteAndreYtelserEvent(
+            graderteAndreYtelserId =
+                GraderteAndreYtelserId(
+                    identitetsnummer = Identitetsnummer(string("fødselsnummer")),
+                    yrkesaktivitet = DbYrkesaktivitetstype.valueOf(string("yrkesaktivitetstype")).tilDomene(),
+                    organisasjonsnummer = stringOrNull("organisasjonsnummer"),
+                ),
+            sekvensnummer = long("sekvensnummer"),
+            versjonId = GraderteAndreYtelserVersjonId(uuid("versjon_id")),
+            handlingId = HandlingId(uuid("handling_id")),
+            tidspunkt = instant("tidspunkt"),
+            utførtAvSaksbehandlerIdent = NavIdent(string("utført_av_saksbehandler_ident")),
+            endringer = data.endringer.map { it.tilDomene() },
+        )
     }
 
-    private fun GraderteAndreYtelserEndretDag.tilDb() =
-        DbDag(
-            dato = dato,
-            andreYtelserGrader = andreYtelserGrader.mapKeys { it.key.tilDb() },
-            sykdomsgrad = sykdomsgrad,
-            arbeidsgrad = arbeidsgrad,
-            sykdomsgradFørFordeling = sykdomsgradFørFordeling,
-            begrunnelse = begrunnelse,
-            fraAndreYtelserGrader = fraAndreYtelserGrader?.mapKeys { it.key.tilDb() },
-            fraSykdomsgrad = fraSykdomsgrad,
-            fraArbeidsgrad = fraArbeidsgrad,
-            fraSykdomsgradFørFordeling = fraSykdomsgradFørFordeling,
-            vurdering = vurdering?.tilDb(),
-        )
-
-    private fun DbDag.tilDomene() =
-        GraderteAndreYtelserEndretDag(
-            dato = dato,
-            andreYtelserGrader = andreYtelserGrader.mapKeys { it.key.tilDomene() },
-            sykdomsgrad = sykdomsgrad,
-            arbeidsgrad = arbeidsgrad,
-            sykdomsgradFørFordeling = sykdomsgradFørFordeling,
-            begrunnelse = begrunnelse,
-            fraAndreYtelserGrader = fraAndreYtelserGrader?.mapKeys { it.key.tilDomene() },
-            fraSykdomsgrad = fraSykdomsgrad,
-            fraArbeidsgrad = fraArbeidsgrad,
-            fraSykdomsgradFørFordeling = fraSykdomsgradFørFordeling,
-            vurdering = vurdering?.tilDomene(),
-        )
-
-    private fun Vurdering.tilDb() =
-        DbVurdering(
-            vilkårskode =
-                when (vilkårskode) {
-                    Vilkårskode.GRADERT_ANNEN_YTELSE_REDUSERER_UTMÅLING -> DbVilkårskode.GRADERT_ANNEN_YTELSE_REDUSERER_UTMÅLING
+    private fun Endring.tilDb() =
+        DbEndring(
+            datoer = datoer.sorted(),
+            ytelsesfordeling =
+                ytelsesfordeling?.let {
+                    DbYtelsesfordeling(
+                        andreYtelserGrader = it.andreYtelserGrader.mapKeys { (type, _) -> type.tilDb() },
+                        sykdomsgrad = it.sykdomsgrad,
+                        arbeidsgrad = it.arbeidsgrad,
+                        sykdomsgradFørFordeling = it.sykdomsgradFørFordeling,
+                    )
                 },
-            lovreferanse =
-                DbLovreferanse(
-                    lov = lovreferanse.lov,
-                    paragraf = lovreferanse.paragraf,
-                    avsnitt = lovreferanse.avsnitt,
-                    setning = lovreferanse.setning,
-                    bokstav = lovreferanse.bokstav,
-                    iKraftFra = lovreferanse.iKraftFra,
-                ),
-            vurdertTidspunkt = vurdertTidspunkt,
+            begrunnelse = begrunnelse,
         )
 
-    private fun DbVurdering.tilDomene() =
-        Vurdering(
-            vilkårskode =
-                when (vilkårskode) {
-                    DbVilkårskode.GRADERT_ANNEN_YTELSE_REDUSERER_UTMÅLING -> Vilkårskode.GRADERT_ANNEN_YTELSE_REDUSERER_UTMÅLING
+    private fun DbEndring.tilDomene() =
+        Endring(
+            datoer = datoer.toSortedSet(),
+            ytelsesfordeling =
+                ytelsesfordeling?.let {
+                    Ytelsesfordeling(
+                        andreYtelserGrader = it.andreYtelserGrader.mapKeys { (type, _) -> type.tilDomene() },
+                        sykdomsgrad = it.sykdomsgrad,
+                        arbeidsgrad = it.arbeidsgrad,
+                        sykdomsgradFørFordeling = it.sykdomsgradFørFordeling,
+                    )
                 },
-            lovreferanse =
-                Lovreferanse(
-                    lov = lovreferanse.lov,
-                    paragraf = lovreferanse.paragraf,
-                    avsnitt = lovreferanse.avsnitt,
-                    setning = lovreferanse.setning,
-                    bokstav = lovreferanse.bokstav,
-                    iKraftFra = lovreferanse.iKraftFra,
-                ),
-            vurdertTidspunkt = vurdertTidspunkt,
+            begrunnelse = begrunnelse,
         )
 
     private fun GraderteAndreYtelserType.tilDb() =
@@ -223,42 +194,25 @@ internal class PostgresGraderteAndreYtelserRepository(
 
     private enum class DbYrkesaktivitetstype { ARBEIDSTAKER, FRILANS, ARBEIDSLEDIG, SELVSTENDIG }
 
-    private enum class DbVilkårskode { GRADERT_ANNEN_YTELSE_REDUSERER_UTMÅLING }
-
     private data class DbEventData(
-        val dager: List<DbDag>,
+        val endringer: List<DbEndring>,
     )
 
-    private data class DbDag(
-        val dato: LocalDate,
+    private data class DbEndring(
+        val datoer: List<LocalDate>,
+        val ytelsesfordeling: DbYtelsesfordeling?,
+        val begrunnelse: String,
+    )
+
+    private data class DbYtelsesfordeling(
         val andreYtelserGrader: Map<DbYtelsestype, Int>,
         val sykdomsgrad: Int,
         val arbeidsgrad: Int,
         val sykdomsgradFørFordeling: Int,
-        val begrunnelse: String,
-        val fraAndreYtelserGrader: Map<DbYtelsestype, Int>?,
-        val fraSykdomsgrad: Int?,
-        val fraArbeidsgrad: Int?,
-        val fraSykdomsgradFørFordeling: Int?,
-        val vurdering: DbVurdering? = null,
-    )
-
-    private data class DbVurdering(
-        val vilkårskode: DbVilkårskode,
-        val lovreferanse: DbLovreferanse,
-        val vurdertTidspunkt: Instant,
-    )
-
-    private data class DbLovreferanse(
-        val lov: String,
-        val paragraf: String,
-        val avsnitt: Int?,
-        val setning: Int?,
-        val bokstav: String?,
-        val iKraftFra: LocalDate,
     )
 
     private companion object {
+        private const val UNIQUE_VIOLATION = "23505"
         private val objectMapper = jacksonObjectMapper()
     }
 }

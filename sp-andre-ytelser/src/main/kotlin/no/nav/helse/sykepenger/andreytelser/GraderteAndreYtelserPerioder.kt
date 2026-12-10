@@ -19,17 +19,19 @@ fun GraderteAndreYtelser.perioderMedTrekk(
     tom: LocalDate,
 ): List<GraderteAndreYtelserPeriode> =
     dager
-        .filter { it.dato in fom..tom && it.trekkFraSykdomsgrad > 0 }
-        .fold(emptyList()) { perioder, dag ->
+        .filter { (dato, fordeling) -> dato in fom..tom && fordeling.trekkFraSykdomsgrad > 0 }
+        .toSortedMap()
+        .entries
+        .fold(emptyList()) { perioder, (dato, fordeling) ->
             val forrige = perioder.lastOrNull()
             val ytelser =
-                dag.andreYtelserGrader
+                fordeling.andreYtelserGrader
                     .map { (type, grad) -> YtelseMedGrad(type, grad) }
                     .sortedWith(compareByDescending<YtelseMedGrad> { it.grad }.thenBy { it.type })
-            if (forrige != null && forrige.tom.hengerSammenMed(dag.dato) && forrige.ytelser == ytelser) {
-                perioder.dropLast(1) + forrige.copy(tom = dag.dato)
+            if (forrige != null && forrige.tom.hengerSammenMed(dato) && forrige.ytelser == ytelser) {
+                perioder.dropLast(1) + forrige.copy(tom = dato)
             } else {
-                perioder + GraderteAndreYtelserPeriode(dag.dato, dag.dato, ytelser)
+                perioder + GraderteAndreYtelserPeriode(dato, dato, ytelser)
             }
         }
 

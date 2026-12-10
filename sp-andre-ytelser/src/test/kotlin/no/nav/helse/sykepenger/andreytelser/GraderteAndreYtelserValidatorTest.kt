@@ -20,6 +20,12 @@ class GraderteAndreYtelserValidatorTest {
     }
 
     @Test
+    fun `samme dato to ganger`() {
+        val dag = dag(1 jan 2024, ytelser = mapOf(FORELDREPENGER to 50), sykdomsgrad = 50, arbeidsgrad = 0, førFordeling = 50)
+        assertEquals(Resultat.OverlappendeDatoer, GraderteAndreYtelserValidator.validerDager(listOf(dag, dag)))
+    }
+
+    @Test
     fun `ytelsen kan tas fra både sykdom og arbeid`() {
         assertEquals(Resultat.OK, valider(dag(1 jan 2024, ytelser = mapOf(FORELDREPENGER to 60), sykdomsgrad = 30, arbeidsgrad = 10, førFordeling = 50)))
     }

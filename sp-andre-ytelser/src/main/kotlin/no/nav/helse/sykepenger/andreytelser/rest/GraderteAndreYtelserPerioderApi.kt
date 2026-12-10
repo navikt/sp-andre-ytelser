@@ -10,6 +10,7 @@ import io.ktor.server.routing.Route
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseContextualSerialization
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserPeriode
+import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserVersjonId
 import no.nav.helse.sykepenger.andreytelser.TransaksjonProvider
 import no.nav.helse.sykepenger.andreytelser.Transaksjonskontekst
 import no.nav.helse.sykepenger.andreytelser.YtelseMedGrad
@@ -52,7 +53,10 @@ internal fun Route.graderteAndreYtelserPerioderApi(
             return@get
         }
         val versjon = call.parameters["versjon"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
-        val graderteAndreYtelser = versjon?.let { transaksjonProvider.transaksjon { it.graderteAndreYtelser.finnForVersjon(versjon) } }
+        val graderteAndreYtelser =
+            versjon?.let {
+                transaksjonProvider.transaksjon { it.graderteAndreYtelser.finnForVersjon(GraderteAndreYtelserVersjonId(versjon)) }
+            }
         if (graderteAndreYtelser == null) {
             call.respondProblem(HttpStatusCode.NotFound, "Fant ikke versjonen")
             return@get

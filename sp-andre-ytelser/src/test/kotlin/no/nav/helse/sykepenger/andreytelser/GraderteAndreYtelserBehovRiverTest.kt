@@ -57,7 +57,7 @@ internal class GraderteAndreYtelserBehovRiverTest {
                   {
                     "yrkesaktivitetstype": "ARBEIDSTAKER",
                     "organisasjonsnummer": "$organisasjonsnummer",
-                    "versjon": "${arbeidstaker.versjon}",
+                    "versjon": "${arbeidstaker.gjeldendeVersjonId}",
                     "dager": [
                       {
                         "dato": "2024-01-10", "trekkFraSykdomsgrad": 50, "sykdomsgradFørFordeling": 80,
@@ -68,7 +68,7 @@ internal class GraderteAndreYtelserBehovRiverTest {
                   {
                     "yrkesaktivitetstype": "FRILANS",
                     "organisasjonsnummer": null,
-                    "versjon": "${frilans.versjon}",
+                    "versjon": "${frilans.gjeldendeVersjonId}",
                     "dager": [
                       {
                         "dato": "2024-01-10", "trekkFraSykdomsgrad": 40, "sykdomsgradFørFordeling": 100,
@@ -127,21 +127,21 @@ internal class GraderteAndreYtelserBehovRiverTest {
     @Test
     fun `versjonen er den siste endringen, også når den gjelder dager utenfor perioden`() {
         val graderteAndreYtelser =
-            GraderteAndreYtelser.ny(
+            lagGraderteAndreYtelser(
                 id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.ARBEIDSTAKER, lagOrganisasjonsnummer()),
                 dager = listOf(dag(10 jan 2024, mapOf(GraderteAndreYtelserType.FORELDREPENGER to 50))),
                 saksbehandlerIdent = saksbehandlerIdent,
             )
         val sisteEndring =
             graderteAndreYtelser.endre(
-                listOf(dag(10 feb 2024, mapOf(GraderteAndreYtelserType.FORELDREPENGER to 20), sykdomsgrad = 80)),
+                endringerFraDager(listOf(dag(10 feb 2024, mapOf(GraderteAndreYtelserType.FORELDREPENGER to 20), sykdomsgrad = 80))),
                 saksbehandlerIdent,
             )
         transaksjonProvider.graderteAndreYtelser.lagre(graderteAndreYtelser)
 
         rapid.sendTestMessage(behov(fom = 1 jan 2024, tom = 31 jan 2024))
 
-        assertEquals(sisteEndring!!.versjon.toString(), løsning()[0]["versjon"].asString())
+        assertEquals(requireNotNull(sisteEndring).versjonId.verdi.toString(), løsning()[0]["versjon"].asString())
     }
 
     @Test
@@ -165,26 +165,31 @@ internal class GraderteAndreYtelserBehovRiverTest {
     }
 
     @Test
-    fun `dag der ytelsene er fjernet gir ikke trekk`() {
-        lagre(
-            dager = listOf(dag(10 jan 2024, mapOf(GraderteAndreYtelserType.FORELDREPENGER to 30), sykdomsgrad = 50, sykdomsgradFørFordeling = 80, arbeidsgrad = 20)),
-            endringer = listOf(listOf(dag(10 jan 2024, emptyMap(), sykdomsgrad = 80, arbeidsgrad = 20))),
-        )
+    fun `dag der ytelsene er fjernet er ikke med, men yrkesaktiviteten er med med versjonen som fjernet den`() {
+        val graderteAndreYtelser =
+            lagre(
+                dager = listOf(dag(10 jan 2024, mapOf(GraderteAndreYtelserType.FORELDREPENGER to 30), sykdomsgrad = 50, sykdomsgradFørFordeling = 80, arbeidsgrad = 20)),
+                endringer = listOf(listOf(dag(10 jan 2024, emptyMap(), sykdomsgrad = 80, arbeidsgrad = 20))),
+            )
 
         rapid.sendTestMessage(behov(fom = 1 jan 2024, tom = 31 jan 2024))
 
-        val dag = løsning()[0]["dager"][0]
-        assertEquals(0, dag["trekkFraSykdomsgrad"].asInt())
-        assertEquals(80, dag["sykdomsgradFørFordeling"].asInt())
+        val løsning = løsning()
+        assertEquals(1, løsning.size())
+        assertEquals(graderteAndreYtelser.gjeldendeVersjonId.toString(), løsning[0]["versjon"].asString())
+        assertEquals(0, løsning[0]["dager"].size())
     }
 
     @Test
-    fun `svarer med tom liste når ingen dager er i perioden`() {
-        lagre(dager = listOf(dag(1 feb 2024, mapOf(GraderteAndreYtelserType.FORELDREPENGER to 50))))
+    fun `tar med yrkesaktiviteten med tom dagliste når ingen dager er i perioden`() {
+        val graderteAndreYtelser = lagre(dager = listOf(dag(1 feb 2024, mapOf(GraderteAndreYtelserType.FORELDREPENGER to 50))))
 
         rapid.sendTestMessage(behov(fom = 1 jan 2024, tom = 31 jan 2024))
 
-        assertEquals(0, løsning().size())
+        val løsning = løsning()
+        assertEquals(1, løsning.size())
+        assertEquals(graderteAndreYtelser.gjeldendeVersjonId.toString(), løsning[0]["versjon"].asString())
+        assertEquals(0, løsning[0]["dager"].size())
     }
 
     @Test
@@ -233,12 +238,12 @@ internal class GraderteAndreYtelserBehovRiverTest {
         organisasjonsnummer: String? = lagOrganisasjonsnummer(),
     ): GraderteAndreYtelser {
         val graderteAndreYtelser =
-            GraderteAndreYtelser.ny(
+            lagGraderteAndreYtelser(
                 id = GraderteAndreYtelserId(identitetsnummer, yrkesaktivitet, organisasjonsnummer),
                 dager = dager,
                 saksbehandlerIdent = saksbehandlerIdent,
             )
-        endringer.forEach { graderteAndreYtelser.endre(it, saksbehandlerIdent) }
+        endringer.forEach { graderteAndreYtelser.endre(endringerFraDager(it), saksbehandlerIdent) }
         transaksjonProvider.graderteAndreYtelser.lagre(graderteAndreYtelser)
         return graderteAndreYtelser
     }

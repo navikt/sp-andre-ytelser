@@ -4,6 +4,7 @@ import com.github.navikt.tbd_libs.personpseudoid.Identitetsnummer
 import kotliquery.sessionOf
 import no.nav.sykepenger.libs.ktor.auth.NavIdent
 import no.nav.sykepenger.libs.postgres.TestDatabase
+import no.nav.sykepenger.libs.testing.assertions.assertEqualsByMicrosecond
 import no.nav.sykepenger.libs.testing.testdata.jan
 import no.nav.sykepenger.libs.testing.testdata.lagIdentitetsnummer
 import no.nav.sykepenger.libs.testing.testdata.lagNavIdent
@@ -12,7 +13,8 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
-import java.time.LocalDate
+import org.junit.jupiter.api.assertThrows
+import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -36,75 +38,54 @@ internal class PostgresGraderteAndreYtelserRepositoryTest {
     @Test
     fun `kan lagre og hente graderte andre ytelser`() {
         val id = lagId()
-        val dager =
-            listOf(
-                dag(1 jan 2024, mapOf(GraderteAndreYtelserType.PLEIEPENGER to 50), begrunnelse = "pleiepenger fra vedtak"),
-                dag(
-                    2 jan 2024,
-                    mapOf(GraderteAndreYtelserType.PLEIEPENGER to 40, GraderteAndreYtelserType.OMSORGSPENGER to 20),
-                    sykdomsgrad = 40,
-                    arbeidsgrad = 0,
-                    begrunnelse = "pleiepenger og omsorgspenger",
-                ),
+        val pleiepenger = lagYtelsesfordeling(mapOf(GraderteAndreYtelserType.PLEIEPENGER to 50))
+        val pleiepengerOgOmsorgspenger =
+            lagYtelsesfordeling(
+                mapOf(GraderteAndreYtelserType.PLEIEPENGER to 40, GraderteAndreYtelserType.OMSORGSPENGER to 20),
+                sykdomsgrad = 40,
+                arbeidsgrad = 0,
             )
-        val graderteAndreYtelser = ny(id, dager)
+        val graderteAndreYtelser =
+            ny(
+                id,
+                lagEndring(pleiepenger, 1 jan 2024, begrunnelse = "pleiepenger fra vedtak"),
+                lagEndring(pleiepengerOgOmsorgspenger, 2 jan 2024, 3 jan 2024, begrunnelse = "pleiepenger og omsorgspenger"),
+            )
 
         medRepository { it.lagre(graderteAndreYtelser) }
 
         val hentet = medRepository { it.finn(id) }
         assertNotNull(hentet)
         assertEquals(id, hentet.id)
-        assertEquals(dager, hentet.dager)
-        assertEquals(graderteAndreYtelser.versjon, hentet.versjon)
-        assertEquals(graderteAndreYtelser.events.map { it.dager }, hentet.events.map { it.dager })
+        assertEquals(graderteAndreYtelser.dager, hentet.dager)
+        assertLikeHendelser(graderteAndreYtelser.events, hentet.events)
         assertEquals(saksbehandlerIdent, hentet.events.single().utførtAvSaksbehandlerIdent)
         assertEquals(listOf(id), medRepository { it.finnAlle(id.identitetsnummer) }.map { it.id })
     }
 
     @Test
-    fun `endringer lagres som nye events og spilles av i riktig rekkefølge`() {
+    fun `endringer lagres som nye hendelser og spilles av etter sekvensnummer`() {
         val id = lagId()
-        medRepository { it.lagre(ny(id, listOf(dag(1 jan 2024), dag(2 jan 2024)))) }
+        medRepository { it.lagre(ny(id, lagEndring(lagYtelsesfordeling(), 1 jan 2024, 2 jan 2024))) }
 
         val hentet = medRepository { it.finn(id) }!!
-        hentet.endre(listOf(dag(2 jan 2024, sykdomsgrad = 10)), saksbehandlerIdent)
-        hentet.endre(listOf(dag(2 jan 2024, sykdomsgrad = 20), dag(3 jan 2024)), saksbehandlerIdent)
+        hentet.endre(listOf(lagEndring(lagYtelsesfordeling(sykdomsgrad = 10), 2 jan 2024)), saksbehandlerIdent)
+        hentet.endre(
+            listOf(
+                lagEndring(null, 1 jan 2024, begrunnelse = "feilregistrert"),
+                lagEndring(lagYtelsesfordeling(sykdomsgrad = 20), 2 jan 2024, 3 jan 2024),
+            ),
+            saksbehandlerIdent,
+        )
         medRepository { it.lagre(hentet) }
 
         val hentetIgjen = medRepository { it.finn(id) }
         assertNotNull(hentetIgjen)
-        assertEquals(listOf(dag(1 jan 2024), dag(2 jan 2024, sykdomsgrad = 20), dag(3 jan 2024)), hentetIgjen.dager)
-        assertEquals(hentet.events.map { it.versjon }, hentetIgjen.events.map { it.versjon })
+        assertEquals(listOf(1L, 2L, 3L), hentetIgjen.events.map { it.sekvensnummer })
+        assertLikeHendelser(hentet.events, hentetIgjen.events)
         assertEquals(
-            listOf(
-                GraderteAndreYtelserEndretDag(
-                    dato = 2 jan 2024,
-                    andreYtelserGrader = mapOf(GraderteAndreYtelserType.FORELDREPENGER to 50),
-                    sykdomsgrad = 10,
-                    arbeidsgrad = 20,
-                    sykdomsgradFørFordeling = 60,
-                    begrunnelse = "en begrunnelse",
-                    fraAndreYtelserGrader = mapOf(GraderteAndreYtelserType.FORELDREPENGER to 50),
-                    fraSykdomsgrad = 30,
-                    fraArbeidsgrad = 20,
-                    fraSykdomsgradFørFordeling = 80,
-                    vurdering =
-                        Vurdering(
-                            vilkårskode = Vilkårskode.GRADERT_ANNEN_YTELSE_REDUSERER_UTMÅLING,
-                            lovreferanse =
-                                Lovreferanse(
-                                    lov = "folketrygdloven",
-                                    paragraf = "8-13",
-                                    avsnitt = 2,
-                                    setning = null,
-                                    bokstav = null,
-                                    iKraftFra = LocalDate.of(1997, 5, 1),
-                                ),
-                            vurdertTidspunkt = hentetIgjen.events[1].tidspunkt,
-                        ),
-                ),
-            ),
-            hentetIgjen.events[1].dager,
+            mapOf(2 jan 2024 to lagYtelsesfordeling(sykdomsgrad = 20), 3 jan 2024 to lagYtelsesfordeling(sykdomsgrad = 20)),
+            hentetIgjen.dager,
         )
         assertEquals(3, testDatabase.antallRader("graderte_andre_ytelser_events"))
     }
@@ -112,7 +93,7 @@ internal class PostgresGraderteAndreYtelserRepositoryTest {
     @Test
     fun `kan lagre og hente graderte andre ytelser uten organisasjonsnummer`() {
         val id = lagId(yrkesaktivitet = Yrkesaktivitetstype.FRILANS, organisasjonsnummer = null)
-        medRepository { it.lagre(ny(id, listOf(dag(1 jan 2024)))) }
+        medRepository { it.lagre(ny(id, lagEndring(lagYtelsesfordeling(), 1 jan 2024))) }
 
         val hentet = medRepository { it.finn(id) }
 
@@ -128,15 +109,15 @@ internal class PostgresGraderteAndreYtelserRepositoryTest {
         val arbeidsgiver2 = lagId(identitetsnummer, organisasjonsnummer = lagOrganisasjonsnummer())
         val frilans = lagId(identitetsnummer, Yrkesaktivitetstype.FRILANS, organisasjonsnummer = null)
         medRepository { repository ->
-            repository.lagre(ny(arbeidsgiver1, listOf(dag(1 jan 2024, sykdomsgrad = 10))))
-            repository.lagre(ny(arbeidsgiver2, listOf(dag(1 jan 2024, sykdomsgrad = 20))))
-            repository.lagre(ny(frilans, listOf(dag(1 jan 2024, sykdomsgrad = 30))))
+            repository.lagre(ny(arbeidsgiver1, lagEndring(lagYtelsesfordeling(sykdomsgrad = 10), 1 jan 2024)))
+            repository.lagre(ny(arbeidsgiver2, lagEndring(lagYtelsesfordeling(sykdomsgrad = 20), 1 jan 2024)))
+            repository.lagre(ny(frilans, lagEndring(lagYtelsesfordeling(sykdomsgrad = 30), 1 jan 2024)))
         }
 
         medRepository { repository ->
-            assertEquals(listOf(dag(1 jan 2024, sykdomsgrad = 10)), repository.finn(arbeidsgiver1)?.dager)
-            assertEquals(listOf(dag(1 jan 2024, sykdomsgrad = 20)), repository.finn(arbeidsgiver2)?.dager)
-            assertEquals(listOf(dag(1 jan 2024, sykdomsgrad = 30)), repository.finn(frilans)?.dager)
+            assertEquals(mapOf(1 jan 2024 to lagYtelsesfordeling(sykdomsgrad = 10)), repository.finn(arbeidsgiver1)?.dager)
+            assertEquals(mapOf(1 jan 2024 to lagYtelsesfordeling(sykdomsgrad = 20)), repository.finn(arbeidsgiver2)?.dager)
+            assertEquals(mapOf(1 jan 2024 to lagYtelsesfordeling(sykdomsgrad = 30)), repository.finn(frilans)?.dager)
             assertNull(repository.finn(lagId(identitetsnummer, Yrkesaktivitetstype.SELVSTENDIG, organisasjonsnummer = null)))
             assertEquals(
                 setOf(arbeidsgiver1, arbeidsgiver2, frilans),
@@ -146,8 +127,8 @@ internal class PostgresGraderteAndreYtelserRepositoryTest {
     }
 
     @Test
-    fun `lagre er idempotent for allerede lagrede events`() {
-        val graderteAndreYtelser = ny(lagId(), listOf(dag(1 jan 2024)))
+    fun `lagre er idempotent for allerede lagrede hendelser`() {
+        val graderteAndreYtelser = ny(lagId(), lagEndring(lagYtelsesfordeling(), 1 jan 2024))
 
         medRepository { it.lagre(graderteAndreYtelser) }
         medRepository { it.lagre(graderteAndreYtelser) }
@@ -156,20 +137,54 @@ internal class PostgresGraderteAndreYtelserRepositoryTest {
     }
 
     @Test
+    fun `samtidige lagringer med samme sekvensnummer gir SamtidigEndringException`() {
+        val id = lagId()
+        medRepository { it.lagre(ny(id, lagEndring(lagYtelsesfordeling(), 1 jan 2024))) }
+        val første = medRepository { it.finn(id) }!!
+        val andre = medRepository { it.finn(id) }!!
+        første.endre(listOf(lagEndring(lagYtelsesfordeling(sykdomsgrad = 10), 1 jan 2024)), saksbehandlerIdent)
+        andre.endre(listOf(lagEndring(lagYtelsesfordeling(sykdomsgrad = 20), 1 jan 2024)), saksbehandlerIdent)
+
+        medRepository { it.lagre(første) }
+
+        assertThrows<SamtidigEndringException> { medRepository { it.lagre(andre) } }
+        assertLikeHendelser(første.events, medRepository { it.finn(id) }!!.events)
+    }
+
+    @Test
+    fun `samtidige lagringer uten organisasjonsnummer gir også SamtidigEndringException`() {
+        val id = lagId(yrkesaktivitet = Yrkesaktivitetstype.FRILANS, organisasjonsnummer = null)
+        val første = ny(id, lagEndring(lagYtelsesfordeling(sykdomsgrad = 10), 1 jan 2024))
+        val andre = ny(id, lagEndring(lagYtelsesfordeling(sykdomsgrad = 20), 1 jan 2024))
+
+        medRepository { it.lagre(første) }
+
+        assertThrows<SamtidigEndringException> { medRepository { it.lagre(andre) } }
+    }
+
+    @Test
     fun `finnForVersjon gir tilstanden slik den var ved versjonen`() {
-        val graderteAndreYtelser = ny(lagId(), listOf(dag(1 jan 2024)))
-        val førsteVersjon = graderteAndreYtelser.versjon
-        graderteAndreYtelser.endre(listOf(dag(1 jan 2024, sykdomsgrad = 10), dag(2 jan 2024)), saksbehandlerIdent)
+        val graderteAndreYtelser = ny(lagId(), lagEndring(lagYtelsesfordeling(), 1 jan 2024))
+        val førsteVersjon = graderteAndreYtelser.versjonId
+        graderteAndreYtelser.endre(listOf(lagEndring(lagYtelsesfordeling(sykdomsgrad = 10), 1 jan 2024, 2 jan 2024)), saksbehandlerIdent)
         medRepository { repository ->
             repository.lagre(graderteAndreYtelser)
-            repository.lagre(ny(lagId(), listOf(dag(3 jan 2024))))
+            repository.lagre(ny(lagId(), lagEndring(lagYtelsesfordeling(), 3 jan 2024)))
         }
 
         medRepository { repository ->
-            assertEquals(listOf(dag(1 jan 2024)), repository.finnForVersjon(førsteVersjon)?.dager)
-            assertEquals(graderteAndreYtelser.dager, repository.finnForVersjon(graderteAndreYtelser.versjon)?.dager)
-            assertNull(repository.finnForVersjon(UUID.randomUUID()))
+            assertEquals(mapOf(1 jan 2024 to lagYtelsesfordeling()), repository.finnForVersjon(førsteVersjon)?.dager)
+            assertEquals(graderteAndreYtelser.dager, repository.finnForVersjon(graderteAndreYtelser.versjonId)?.dager)
+            assertNull(repository.finnForVersjon(GraderteAndreYtelserVersjonId(UUID.randomUUID())))
         }
+    }
+
+    private fun assertLikeHendelser(
+        forventet: List<SaksbehandlerEndretGraderteAndreYtelserEvent>,
+        faktisk: List<SaksbehandlerEndretGraderteAndreYtelserEvent>,
+    ) {
+        assertEquals(forventet.map { it.copy(tidspunkt = Instant.EPOCH) }, faktisk.map { it.copy(tidspunkt = Instant.EPOCH) })
+        forventet.zip(faktisk).forEach { (f, a) -> assertEqualsByMicrosecond(f.tidspunkt, a.tidspunkt) }
     }
 
     private fun <T> medRepository(block: (GraderteAndreYtelserRepository) -> T): T = sessionOf(testDatabase.dataSource).use { session -> block(PostgresGraderteAndreYtelserRepository(session)) }
@@ -182,19 +197,6 @@ internal class PostgresGraderteAndreYtelserRepositoryTest {
 
     private fun ny(
         id: GraderteAndreYtelserId,
-        dager: List<GraderteAndreYtelserDag>,
-    ) = GraderteAndreYtelser.ny(
-        id = id,
-        dager = dager,
-        saksbehandlerIdent = saksbehandlerIdent,
-    )
-
-    private fun dag(
-        dato: LocalDate,
-        andreYtelserGrader: Map<GraderteAndreYtelserType, Grad> = mapOf(GraderteAndreYtelserType.FORELDREPENGER to 50),
-        sykdomsgrad: Grad = 30,
-        arbeidsgrad: Grad = 20,
-        sykdomsgradFørFordeling: Grad = sykdomsgrad + andreYtelserGrader.values.sum(),
-        begrunnelse: String = "en begrunnelse",
-    ) = GraderteAndreYtelserDag(dato, andreYtelserGrader, sykdomsgrad, arbeidsgrad, sykdomsgradFørFordeling, begrunnelse)
+        vararg endringer: Endring,
+    ) = requireNotNull(GraderteAndreYtelser.ny(id, endringer.toList(), saksbehandlerIdent))
 }

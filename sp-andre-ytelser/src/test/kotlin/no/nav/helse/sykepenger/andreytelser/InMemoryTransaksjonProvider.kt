@@ -1,7 +1,7 @@
 package no.nav.helse.sykepenger.andreytelser
 
 internal class InMemoryTransaksjonProvider(
-    override val graderteAndreYtelser: InMemoryGraderteAndreYtelserRepository = InMemoryGraderteAndreYtelserRepository(),
+    override val graderteAndreYtelser: GraderteAndreYtelserRepository = InMemoryGraderteAndreYtelserRepository(),
     override val outbox: InMemoryOutbox = InMemoryOutbox(),
 ) : TransaksjonProvider<Transaksjonskontekst>,
     Transaksjonskontekst {

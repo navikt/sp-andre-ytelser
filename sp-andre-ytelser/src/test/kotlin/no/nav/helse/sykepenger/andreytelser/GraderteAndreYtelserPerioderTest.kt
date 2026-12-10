@@ -104,7 +104,7 @@ class GraderteAndreYtelserPerioderTest {
         )
     }
 
-    private fun ny(dager: List<GraderteAndreYtelserDag>) = GraderteAndreYtelser.ny(id, dager, saksbehandlerIdent)
+    private fun ny(dager: List<GraderteAndreYtelserDag>) = lagGraderteAndreYtelser(id, dager, saksbehandlerIdent)
 
     private fun dag(
         dato: LocalDate,

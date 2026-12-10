@@ -51,26 +51,28 @@ internal class SaksbehandlerhandlingVisningApiTest {
     @Test
     fun `viser endrede dager gruppert med begrunnelsen for hver gruppe`() {
         val graderteAndreYtelser =
-            GraderteAndreYtelser.ny(
+            lagGraderteAndreYtelser(
                 id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.ARBEIDSTAKER, lagOrganisasjonsnummer()),
                 dager = listOf(dag(23 sep 2024), dag(24 sep 2024), dag(25 sep 2024)),
                 saksbehandlerIdent = saksbehandlerIdent,
             )
         val event =
             graderteAndreYtelser.endre(
-                dager =
-                    listOf(
-                        dag(23 sep 2024, andreYtelserGrader = mapOf(SVANGERSKAPSPENGER to 30), sykdomsgrad = 70, begrunnelse = "ny dokumentasjon"),
-                        dag(24 sep 2024, andreYtelserGrader = mapOf(SVANGERSKAPSPENGER to 30), sykdomsgrad = 70, begrunnelse = "ny dokumentasjon"),
-                        dag(25 sep 2024, andreYtelserGrader = mapOf(OMSORGSPENGER to 50), begrunnelse = "byttet ytelse"),
-                        dag(27 sep 2024, andreYtelserGrader = mapOf(SVANGERSKAPSPENGER to 20), sykdomsgrad = 80, begrunnelse = "ny periode"),
-                        dag(28 sep 2024, andreYtelserGrader = mapOf(SVANGERSKAPSPENGER to 20), sykdomsgrad = 80, begrunnelse = "ny periode"),
+                endringer =
+                    endringerFraDager(
+                        listOf(
+                            dag(23 sep 2024, andreYtelserGrader = mapOf(SVANGERSKAPSPENGER to 30), sykdomsgrad = 70, begrunnelse = "ny dokumentasjon"),
+                            dag(24 sep 2024, andreYtelserGrader = mapOf(SVANGERSKAPSPENGER to 30), sykdomsgrad = 70, begrunnelse = "ny dokumentasjon"),
+                            dag(25 sep 2024, andreYtelserGrader = mapOf(OMSORGSPENGER to 50), begrunnelse = "byttet ytelse"),
+                            dag(27 sep 2024, andreYtelserGrader = mapOf(SVANGERSKAPSPENGER to 20), sykdomsgrad = 80, begrunnelse = "ny periode"),
+                            dag(28 sep 2024, andreYtelserGrader = mapOf(SVANGERSKAPSPENGER to 20), sykdomsgrad = 80, begrunnelse = "ny periode"),
+                        ),
                     ),
                 saksbehandlerIdent = saksbehandlerIdent,
             )!!
         lagre(graderteAndreYtelser)
 
-        val svar = hent(event.versjon.toString())
+        val svar = hent(event.handlingId.verdi.toString())
 
         assertEquals(HttpStatusCode.OK, svar.status)
         assertJsonEquals(
@@ -123,7 +125,13 @@ internal class SaksbehandlerhandlingVisningApiTest {
         val graderteAndreYtelser = ny(identitetsnummer)
         lagre(graderteAndreYtelser)
 
-        val svar = hent(graderteAndreYtelser.versjon.toString())
+        val svar =
+            hent(
+                graderteAndreYtelser.events
+                    .last()
+                    .handlingId.verdi
+                    .toString(),
+            )
 
         assertEquals(HttpStatusCode.OK, svar.status)
         val felter = jacksonObjectMapper().readTree(svar.body)["felter"]
@@ -133,7 +141,7 @@ internal class SaksbehandlerhandlingVisningApiTest {
     @Test
     fun `to klynger inntil hverandre med samme fordeling og ulik begrunnelse vises som to grupper`() {
         val graderteAndreYtelser =
-            GraderteAndreYtelser.ny(
+            lagGraderteAndreYtelser(
                 id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.FRILANS, null),
                 dager =
                     listOf(
@@ -145,7 +153,13 @@ internal class SaksbehandlerhandlingVisningApiTest {
             )
         lagre(graderteAndreYtelser)
 
-        val svar = hent(graderteAndreYtelser.versjon.toString())
+        val svar =
+            hent(
+                graderteAndreYtelser.events
+                    .last()
+                    .handlingId.verdi
+                    .toString(),
+            )
 
         val grupper = jacksonObjectMapper().readTree(svar.body)["felter"][0]["grupper"]
         val datoOgBegrunnelse =
@@ -160,23 +174,30 @@ internal class SaksbehandlerhandlingVisningApiTest {
     }
 
     @Test
-    fun `dager og perioder som ikke henger sammen, men har likt innhold, vises som én gruppe med kommaseparerte datoer`() {
+    fun `hver endring vises som egen gruppe, også når innholdet er likt`() {
         val graderteAndreYtelser =
-            GraderteAndreYtelser.ny(
-                id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.FRILANS, null),
-                dager =
-                    listOf(
-                        dag(23 sep 2024, begrunnelse = "lik"),
-                        dag(24 sep 2024, begrunnelse = "lik"),
-                        dag(26 sep 2024, begrunnelse = "ulik"),
-                        dag(27 sep 2024, begrunnelse = "lik"),
-                        dag(30 sep 2024, begrunnelse = "lik"),
-                    ),
-                saksbehandlerIdent = saksbehandlerIdent,
+            requireNotNull(
+                GraderteAndreYtelser.ny(
+                    id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.FRILANS, null),
+                    endringer =
+                        listOf(
+                            lagEndring(lagYtelsesfordeling(), 23 sep 2024, 24 sep 2024, begrunnelse = "lik"),
+                            lagEndring(lagYtelsesfordeling(), 26 sep 2024, begrunnelse = "ulik"),
+                            lagEndring(lagYtelsesfordeling(), 27 sep 2024, begrunnelse = "lik"),
+                            lagEndring(lagYtelsesfordeling(), 30 sep 2024, begrunnelse = "lik"),
+                        ),
+                    saksbehandlerIdent = saksbehandlerIdent,
+                ),
             )
         lagre(graderteAndreYtelser)
 
-        val svar = hent(graderteAndreYtelser.versjon.toString())
+        val svar =
+            hent(
+                graderteAndreYtelser.events
+                    .last()
+                    .handlingId.verdi
+                    .toString(),
+            )
 
         val grupper = jacksonObjectMapper().readTree(svar.body)["felter"][0]["grupper"]
         val datoOgBegrunnelse =
@@ -186,11 +207,75 @@ internal class SaksbehandlerhandlingVisningApiTest {
             }
         assertEquals(
             listOf(
-                "23.09.2024 - 24.09.2024, 27.09.2024, 30.09.2024" to "lik",
+                "23.09.2024 - 24.09.2024" to "lik",
                 "26.09.2024" to "ulik",
+                "27.09.2024" to "lik",
+                "30.09.2024" to "lik",
             ),
             datoOgBegrunnelse,
         )
+    }
+
+    @Test
+    fun `én endring over dager med ulik fordeling før deles slik at hver fra-verdi vises`() {
+        val graderteAndreYtelser =
+            lagGraderteAndreYtelser(
+                id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.FRILANS, null),
+                dager =
+                    listOf(
+                        dag(23 sep 2024, begrunnelse = "første"),
+                        dag(24 sep 2024, begrunnelse = "første"),
+                        dag(25 sep 2024, andreYtelserGrader = mapOf(OMSORGSPENGER to 50), begrunnelse = "første"),
+                    ),
+                saksbehandlerIdent = saksbehandlerIdent,
+            )
+        val event =
+            graderteAndreYtelser.endre(
+                listOf(
+                    lagEndring(
+                        Ytelsesfordeling(mapOf(SVANGERSKAPSPENGER to 30), sykdomsgrad = 70, arbeidsgrad = 0, sykdomsgradFørFordeling = 100),
+                        23 sep 2024,
+                        24 sep 2024,
+                        25 sep 2024,
+                        begrunnelse = "samlet endring",
+                    ),
+                ),
+                saksbehandlerIdent,
+            )!!
+        lagre(graderteAndreYtelser)
+
+        val svar = hent(event.handlingId.verdi.toString())
+
+        val grupper = jacksonObjectMapper().readTree(svar.body)["felter"][0]["grupper"]
+        val datoOgFra =
+            grupper.values().map { gruppe ->
+                val rader = gruppe["rader"].values().associateBy { it["navn"].asString() }
+                Triple(
+                    rader.getValue("Dato")["til"].asString(),
+                    rader["Svangerskapspenger"]?.get("fra")?.asString(),
+                    rader["Omsorgspenger"]?.get("fra")?.asString(),
+                )
+            }
+        assertEquals(
+            listOf(
+                Triple("23.09.2024 - 24.09.2024", "50 %", null),
+                Triple("25.09.2024", "0 %", "50 %"),
+            ),
+            datoOgFra,
+        )
+    }
+
+    @Test
+    fun `slår opp handlingen på handlingId, ikke versjonen`() {
+        val graderteAndreYtelser = ny(identitetsnummer)
+        lagre(graderteAndreYtelser)
+        val hendelse = graderteAndreYtelser.events.single()
+
+        val påHandlingId = hent(hendelse.handlingId.verdi.toString())
+        val påVersjon = hent(hendelse.versjonId.verdi.toString())
+
+        assertEquals(HttpStatusCode.OK, påHandlingId.status)
+        assertEquals(HttpStatusCode.NotFound, påVersjon.status)
     }
 
     @Test
@@ -208,7 +293,13 @@ internal class SaksbehandlerhandlingVisningApiTest {
         val andres = ny(Identitetsnummer(lagIdentitetsnummer()))
         lagre(andres)
 
-        val annenPerson = hent(andres.versjon.toString())
+        val annenPerson =
+            hent(
+                andres.events
+                    .last()
+                    .handlingId.verdi
+                    .toString(),
+            )
         val ukjent = hent(UUID.randomUUID().toString())
 
         assertEquals(HttpStatusCode.NotFound, annenPerson.status)
@@ -230,7 +321,14 @@ internal class SaksbehandlerhandlingVisningApiTest {
         val graderteAndreYtelser = ny(identitetsnummer)
         lagre(graderteAndreYtelser)
 
-        val svar = hent(graderteAndreYtelser.versjon.toString(), grupper = emptyList())
+        val svar =
+            hent(
+                graderteAndreYtelser.events
+                    .last()
+                    .handlingId.verdi
+                    .toString(),
+                grupper = emptyList(),
+            )
 
         assertEquals(HttpStatusCode.Forbidden, svar.status)
     }
@@ -280,7 +378,7 @@ internal class SaksbehandlerhandlingVisningApiTest {
     }
 
     private fun ny(identitetsnummer: Identitetsnummer) =
-        GraderteAndreYtelser.ny(
+        lagGraderteAndreYtelser(
             id = GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.FRILANS, null),
             dager = listOf(dag(23 sep 2024)),
             saksbehandlerIdent = saksbehandlerIdent,

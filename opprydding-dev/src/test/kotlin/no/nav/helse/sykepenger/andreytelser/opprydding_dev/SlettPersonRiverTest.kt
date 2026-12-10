@@ -73,12 +73,16 @@ internal class SlettPersonRiverTest {
                 queryOf(
                     """
                     INSERT INTO graderte_andre_ytelser_events (
-                      versjon, fødselsnummer, yrkesaktivitetstype, organisasjonsnummer, tidspunkt,
+                      versjon_id, handling_id, sekvensnummer, fødselsnummer, yrkesaktivitetstype, organisasjonsnummer, tidspunkt,
                       utført_av_saksbehandler_ident, data_json
                     )
-                    VALUES (:versjon, :fodselsnummer, 'FRILANS', NULL, now(), 'A123456', '{"dager":[]}'::jsonb)
+                    VALUES (
+                      :versjon_id, :handling_id,
+                      (SELECT COALESCE(max(sekvensnummer), 0) + 1 FROM graderte_andre_ytelser_events WHERE fødselsnummer = :fodselsnummer),
+                      :fodselsnummer, 'FRILANS', NULL, now(), 'A123456', '{"endringer":[]}'::jsonb
+                    )
                     """.trimIndent(),
-                    mapOf("versjon" to UUID.randomUUID(), "fodselsnummer" to fødselsnummer),
+                    mapOf("versjon_id" to UUID.randomUUID(), "handling_id" to UUID.randomUUID(), "fodselsnummer" to fødselsnummer),
                 ).asUpdate,
             )
         }

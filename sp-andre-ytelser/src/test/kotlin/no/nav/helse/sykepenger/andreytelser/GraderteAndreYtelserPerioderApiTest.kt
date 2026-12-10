@@ -55,7 +55,7 @@ internal class GraderteAndreYtelserPerioderApiTest {
     @Test
     fun `gir periodene med trekk slik de var i versjonen`() {
         val graderteAndreYtelser =
-            GraderteAndreYtelser.ny(
+            lagGraderteAndreYtelser(
                 id,
                 listOf(
                     dag(1 jan 2024, mapOf(PLEIEPENGER to 20)),
@@ -64,8 +64,8 @@ internal class GraderteAndreYtelserPerioderApiTest {
                 ),
                 saksbehandlerIdent,
             )
-        val versjon = graderteAndreYtelser.versjon
-        graderteAndreYtelser.endre(listOf(dag(2 jan 2024, mapOf(PLEIEPENGER to 40))), saksbehandlerIdent)
+        val versjon = graderteAndreYtelser.gjeldendeVersjonId
+        graderteAndreYtelser.endre(endringerFraDager(listOf(dag(2 jan 2024, mapOf(PLEIEPENGER to 40)))), saksbehandlerIdent)
         transaksjonProvider.graderteAndreYtelser.lagre(graderteAndreYtelser)
 
         val svar = hent("/api/graderte-andre-ytelser/versjoner/$versjon/perioder?fom=2024-01-01&tom=2024-01-31")
@@ -146,9 +146,9 @@ internal class GraderteAndreYtelserPerioderApiTest {
             ).serialize()
 
     private fun lagre(): UUID {
-        val graderteAndreYtelser = GraderteAndreYtelser.ny(id, listOf(dag(1 jan 2024, mapOf(PLEIEPENGER to 20))), saksbehandlerIdent)
+        val graderteAndreYtelser = lagGraderteAndreYtelser(id, listOf(dag(1 jan 2024, mapOf(PLEIEPENGER to 20))), saksbehandlerIdent)
         transaksjonProvider.graderteAndreYtelser.lagre(graderteAndreYtelser)
-        return graderteAndreYtelser.versjon
+        return graderteAndreYtelser.gjeldendeVersjonId
     }
 
     private fun stiTil(

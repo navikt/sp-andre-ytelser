@@ -67,27 +67,31 @@ internal class GraderteAndreYtelserBehovRiver(
     private fun løsning(
         identitetsnummer: Identitetsnummer,
         periode: ClosedRange<LocalDate>,
-    ): List<Map<String, Any?>> =
-        transaksjonProvider
+    ): List<Map<String, Any?>> {
+        if (periode.isEmpty()) return emptyList()
+        return transaksjonProvider
             .transaksjon { it.graderteAndreYtelser.finnAlle(identitetsnummer) }
-            .map { ytelser -> ytelser to ytelser.dager.filter { it.dato in periode } }
-            .filter { (_, dager) -> dager.isNotEmpty() }
-            .map { (ytelser, dager) ->
+            .map { ytelser ->
+                // Med også uten dager i perioden, så Spleis får versjonen som fjernet dem
                 mapOf(
                     "yrkesaktivitetstype" to ytelser.id.yrkesaktivitet.name,
                     "organisasjonsnummer" to ytelser.id.organisasjonsnummer,
-                    "versjon" to ytelser.versjon,
+                    "versjon" to ytelser.versjonId.verdi,
                     "dager" to
-                        dager.map { dag ->
-                            mapOf(
-                                "dato" to dag.dato,
-                                "trekkFraSykdomsgrad" to dag.trekkFraSykdomsgrad,
-                                "sykdomsgradFørFordeling" to dag.sykdomsgradFørFordeling,
-                                "andreYtelserGrader" to dag.andreYtelserGrader.mapKeys { (type, _) -> type.name },
-                                "sykdomsgrad" to dag.sykdomsgrad,
-                                "arbeidsgrad" to dag.arbeidsgrad,
-                            )
-                        },
+                        ytelser.dager
+                            .filterKeys { it in periode }
+                            .toSortedMap()
+                            .map { (dato, fordeling) ->
+                                mapOf(
+                                    "dato" to dato,
+                                    "trekkFraSykdomsgrad" to fordeling.trekkFraSykdomsgrad,
+                                    "sykdomsgradFørFordeling" to fordeling.sykdomsgradFørFordeling,
+                                    "andreYtelserGrader" to fordeling.andreYtelserGrader.mapKeys { (type, _) -> type.name },
+                                    "sykdomsgrad" to fordeling.sykdomsgrad,
+                                    "arbeidsgrad" to fordeling.arbeidsgrad,
+                                )
+                            },
                 )
             }
+    }
 }

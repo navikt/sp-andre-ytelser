@@ -11,8 +11,9 @@ import kotlinx.serialization.Serializable
 import no.nav.helse.sykepenger.andreytelser.Grad
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelser
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserEndretDag
-import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserEvent
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserType
+import no.nav.helse.sykepenger.andreytelser.HandlingId
+import no.nav.helse.sykepenger.andreytelser.SaksbehandlerEndretGraderteAndreYtelserEvent
 import no.nav.helse.sykepenger.andreytelser.TransaksjonProvider
 import no.nav.helse.sykepenger.andreytelser.Transaksjonskontekst
 import no.nav.helse.sykepenger.andreytelser.rammeverk.openapi.feilsvar
@@ -36,13 +37,15 @@ internal fun Route.saksbehandlerhandlingVisningApi(
         feilsvar(HttpStatusCode.Forbidden, HttpStatusCode.NotFound)
     }) {
         val ident = personTilgang.identMedTilgang(call, Tilgang.Les) ?: return@get
-        val event =
-            transaksjonProvider.finnForVersjon(ident, call.parameters["handlingId"], GraderteAndreYtelser::finnEvent)
-        if (event == null) {
+        val visning =
+            transaksjonProvider.finnForVersjon(ident, call.parameters["handlingId"]) { handlingId ->
+                finnHendelse(HandlingId(handlingId))?.let { hendelse -> tilVisning(hendelse) }
+            }
+        if (visning == null) {
             call.respondProblem(HttpStatusCode.NotFound, "Fant ikke detaljer")
             return@get
         }
-        call.respond(event.tilVisning())
+        call.respond(visning)
     }
 }
 
@@ -89,16 +92,21 @@ internal data class ApiEndringsrad(
 
 private val datoformat = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 
-private fun GraderteAndreYtelserEvent.tilVisning() =
-    ApiSaksbehandlerhandlingVisningResponse(
+private fun GraderteAndreYtelser.tilVisning(hendelse: SaksbehandlerEndretGraderteAndreYtelserEvent): ApiSaksbehandlerhandlingVisningResponse {
+    val endredeDager = endredeDager(hendelse).associateBy { it.dato }
+    return ApiSaksbehandlerhandlingVisningResponse(
         felter =
             listOf(
                 ApiVisningsfelt.Endringer(
                     tittel = "Dager endret",
-                    grupper = grupperLikeDager(dager).map { it.tilEndringsgruppe() },
+                    grupper =
+                        hendelse.endringer
+                            .flatMap { endring -> grupperEtterFordelingFørEndringen(endring.datoer.mapNotNull { endredeDager[it] }) }
+                            .map { it.tilEndringsgruppe() },
                 ),
             ),
     )
+}
 
 private class Periode(
     val fom: LocalDate,
@@ -112,37 +120,40 @@ private class Daggruppe(
     val endring: GraderteAndreYtelserEndretDag,
 )
 
-private fun GraderteAndreYtelserEndretDag.innhold() = copy(dato = LocalDate.MIN)
-
-private fun grupperLikeDager(dager: List<GraderteAndreYtelserEndretDag>): List<Daggruppe> =
+private fun grupperEtterFordelingFørEndringen(dager: List<GraderteAndreYtelserEndretDag>): List<Daggruppe> =
     dager
-        .sortedBy { it.dato }
-        .fold(emptyList<Pair<Periode, GraderteAndreYtelserEndretDag>>()) { perioder, dag ->
-            val forrige = perioder.lastOrNull()
-            if (forrige != null && forrige.first.tom.plusDays(1) == dag.dato && forrige.second.innhold() == dag.innhold()) {
-                perioder.dropLast(1) + (Periode(forrige.first.fom, dag.dato) to forrige.second)
-            } else {
-                perioder + (Periode(dag.dato, dag.dato) to dag)
-            }
-        }.groupBy { (_, endring) -> endring.innhold() }
+        .groupBy { it.fra }
         .values
-        .map { perioder -> Daggruppe(perioder.map { (periode, _) -> periode }, perioder.first().second) }
+        .map { likeDager ->
+            val perioder =
+                likeDager
+                    .map { it.dato }
+                    .sorted()
+                    .fold(emptyList<Periode>()) { perioder, dato ->
+                        val forrige = perioder.lastOrNull()
+                        if (forrige != null && forrige.tom.plusDays(1) == dato) {
+                            perioder.dropLast(1) + Periode(forrige.fom, dato)
+                        } else {
+                            perioder + Periode(dato, dato)
+                        }
+                    }
+            Daggruppe(perioder, likeDager.first())
+        }.sortedBy { it.perioder.first().fom }
 
 private fun Daggruppe.tilEndringsgruppe(): ApiEndringsgruppe {
     val datotekst = perioder.joinToString(", ")
     // Uten tidligere fordeling vises dagen slik den var før fordeling, som for andre tidslinjeoverstyringer
-    val fraYtelser = endring.fraAndreYtelserGrader.orEmpty()
-    val fraSykdomsgrad = endring.fraSykdomsgrad ?: endring.sykdomsgradFørFordeling
-    val fraArbeidsgrad = endring.fraArbeidsgrad ?: (100 - endring.sykdomsgradFørFordeling)
-    val ytelsestyper = (endring.andreYtelserGrader.keys + fraYtelser.keys).sorted()
+    val til = endring.tilUtfylt
+    val fra = endring.fraUtfylt
+    val ytelsestyper = (til.andreYtelserGrader.keys + fra.andreYtelserGrader.keys).sorted()
     return ApiEndringsgruppe(
         rader =
             listOf(ApiEndringsrad(navn = "Dato", fra = null, til = datotekst)) +
                 ytelsestyper.map { type ->
-                    endringsrad(type.visningsnavn(), fraYtelser[type] ?: 0, endring.andreYtelserGrader[type] ?: 0)
+                    endringsrad(type.visningsnavn(), fra.andreYtelserGrader[type] ?: 0, til.andreYtelserGrader[type] ?: 0)
                 } +
-                endringsrad("Sykdomsgrad", fraSykdomsgrad, endring.sykdomsgrad) +
-                endringsrad("Arbeidsgrad", fraArbeidsgrad, endring.arbeidsgrad) +
+                endringsrad("Sykdomsgrad", fra.sykdomsgrad, til.sykdomsgrad) +
+                endringsrad("Arbeidsgrad", fra.arbeidsgrad, til.arbeidsgrad) +
                 ApiEndringsrad(navn = "Begrunnelse", fra = null, til = endring.begrunnelse),
     )
 }

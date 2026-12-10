@@ -1,20 +1,19 @@
 package no.nav.helse.sykepenger.andreytelser
 
 import com.github.navikt.tbd_libs.personpseudoid.Identitetsnummer
-import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserType.FORELDREPENGER
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserType.OMSORGSPENGER
-import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserType.PLEIEPENGER
 import no.nav.sykepenger.libs.ktor.auth.NavIdent
 import no.nav.sykepenger.libs.testing.testdata.jan
 import no.nav.sykepenger.libs.testing.testdata.lagIdentitetsnummer
 import no.nav.sykepenger.libs.testing.testdata.lagNavIdent
 import no.nav.sykepenger.libs.testing.testdata.lagOrganisasjonsnummer
-import java.time.LocalDate
+import java.time.Instant
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class GraderteAndreYtelserTest {
     private val id =
@@ -24,280 +23,244 @@ class GraderteAndreYtelserTest {
             organisasjonsnummer = lagOrganisasjonsnummer(),
         )
     private val saksbehandlerIdent = NavIdent(lagNavIdent())
+    private val foreldrepenger = lagYtelsesfordeling()
+    private val omsorgspenger = lagYtelsesfordeling(mapOf(OMSORGSPENGER to 40), sykdomsgrad = 40, arbeidsgrad = 20, sykdomsgradFørFordeling = 80)
 
     @Test
-    fun `kan opprette graderte andre ytelser`() {
-        val dager = listOf(dag(1 jan 2024), dag(2 jan 2024))
+    fun `endringene spilles av til en fordeling per dato`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024, 3 jan 2024))
 
-        val graderteAndreYtelser = ny(dager)
+        graderteAndreYtelser.endre(listOf(lagEndring(omsorgspenger, 2 jan 2024)), saksbehandlerIdent)
 
-        assertEquals(id, graderteAndreYtelser.id)
-        assertEquals(dager, graderteAndreYtelser.dager)
-        val event = graderteAndreYtelser.events.single()
-        assertEquals(dager, event.dager.map { it.tilGraderteAndreYtelserDag() })
-        assertEquals(saksbehandlerIdent, event.utførtAvSaksbehandlerIdent)
-        assertEquals(event.versjon, graderteAndreYtelser.versjon)
+        assertEquals(mapOf(1 jan 2024 to foreldrepenger, 2 jan 2024 to omsorgspenger, 3 jan 2024 to foreldrepenger), graderteAndreYtelser.dager)
+        assertEquals(2L, graderteAndreYtelser.versjonsnummer)
+        assertEquals(listOf(1L, 2L), graderteAndreYtelser.events.map { it.sekvensnummer })
     }
 
     @Test
-    fun `endring erstatter bare dagene som er med i eventet`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024), dag(2 jan 2024), dag(3 jan 2024)))
+    fun `ny gir første versjon`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024))
 
-        val event = graderteAndreYtelser.endre(listOf(dag(2 jan 2024, sykdomsgrad = 20)), saksbehandlerIdent)
-
-        assertEquals(listOf(dag(2 jan 2024, sykdomsgrad = 20)), event?.dager?.map { it.tilGraderteAndreYtelserDag() })
-        assertEquals(
-            listOf(dag(1 jan 2024), dag(2 jan 2024, sykdomsgrad = 20), dag(3 jan 2024)),
-            graderteAndreYtelser.dager,
-        )
-        assertEquals(2, graderteAndreYtelser.events.size)
-        assertEquals(event?.versjon, graderteAndreYtelser.versjon)
+        assertEquals(1L, graderteAndreYtelser.versjonsnummer)
+        assertEquals(graderteAndreYtelser.events.single().versjonId, graderteAndreYtelser.versjonId)
     }
 
     @Test
-    fun `endring kan legge til nye dager`() {
-        val graderteAndreYtelser = ny(listOf(dag(2 jan 2024)))
-
-        graderteAndreYtelser.endre(listOf(dag(1 jan 2024)), saksbehandlerIdent)
-
-        assertEquals(listOf(dag(1 jan 2024), dag(2 jan 2024)), graderteAndreYtelser.dager)
+    fun `ny uten endringer med virkning gir ingen graderte andre ytelser`() {
+        assertNull(GraderteAndreYtelser.ny(id, listOf(lagEndring(null, 1 jan 2024, begrunnelse = "ingenting å fjerne")), saksbehandlerIdent))
+        assertNull(GraderteAndreYtelser.ny(id, emptyList(), saksbehandlerIdent))
     }
 
     @Test
-    fun `dager som er like dagens tilstand tas ikke med i eventet`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024), dag(2 jan 2024)))
+    fun `alle hendelsene må tilhøre de samme graderte andre ytelsene`() {
+        val annenId = id.copy(organisasjonsnummer = lagOrganisasjonsnummer())
 
-        val event =
-            graderteAndreYtelser.endre(
-                listOf(dag(1 jan 2024), dag(2 jan 2024, andreYtelserGrader = mapOf(OMSORGSPENGER to 50))),
+        assertEquals(id, lag(lagEndring(foreldrepenger, 1 jan 2024)).id)
+        assertFailsWith<IllegalArgumentException> {
+            GraderteAndreYtelser.fraLagring(listOf(hendelse(1, lagEndring(foreldrepenger, 1 jan 2024)), hendelse(2, lagEndring(omsorgspenger, 1 jan 2024)).copy(graderteAndreYtelserId = annenId)))
+        }
+    }
+
+    @Test
+    fun `graderte andre ytelser kan ikke gjenopprettes uten hendelser`() {
+        assertFailsWith<IllegalArgumentException> { GraderteAndreYtelser.fraLagring(emptyList()) }
+    }
+
+    @Test
+    fun `en endring uten ytelsesfordeling fjerner datoene`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024))
+
+        graderteAndreYtelser.endre(listOf(lagEndring(null, 2 jan 2024, begrunnelse = "feil dag")), saksbehandlerIdent)
+
+        assertEquals(mapOf(1 jan 2024 to foreldrepenger), graderteAndreYtelser.dager)
+        assertEquals(2L, graderteAndreYtelser.versjonsnummer)
+    }
+
+    @Test
+    fun `en hendelse der to endringer har samme dato avvises`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 5 jan 2024))
+
+        assertFailsWith<IllegalArgumentException> {
+            GraderteAndreYtelser.ny(
+                id,
+                listOf(lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024), lagEndring(omsorgspenger, 2 jan 2024)),
                 saksbehandlerIdent,
             )
-
-        assertEquals(
-            listOf(dag(2 jan 2024, andreYtelserGrader = mapOf(OMSORGSPENGER to 50))),
-            event?.dager?.map { it.tilGraderteAndreYtelserDag() },
-        )
-    }
-
-    @Test
-    fun `eventet tar med verdiene dagen hadde før endringen`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-
-        val event =
+        }
+        assertFailsWith<IllegalArgumentException> {
             graderteAndreYtelser.endre(
-                listOf(dag(1 jan 2024, andreYtelserGrader = mapOf(OMSORGSPENGER to 40), sykdomsgrad = 60, arbeidsgrad = 0)),
+                listOf(lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024), lagEndring(omsorgspenger, 2 jan 2024)),
                 saksbehandlerIdent,
             )
-
-        assertEquals(
-            listOf(
-                GraderteAndreYtelserEndretDag(
-                    dato = 1 jan 2024,
-                    andreYtelserGrader = mapOf(OMSORGSPENGER to 40),
-                    sykdomsgrad = 60,
-                    arbeidsgrad = 0,
-                    sykdomsgradFørFordeling = 100,
-                    begrunnelse = "en begrunnelse",
-                    fraAndreYtelserGrader = mapOf(FORELDREPENGER to 50),
-                    fraSykdomsgrad = 30,
-                    fraArbeidsgrad = 20,
-                    fraSykdomsgradFørFordeling = 80,
-                    vurdering = event?.let(::vurderingEtter813AndreLedd),
-                ),
-            ),
-            event?.dager,
-        )
-    }
-
-    @Test
-    fun `eventet har ingen fra-verdier for dager som ikke fantes fra før`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-
-        val event = graderteAndreYtelser.endre(listOf(dag(2 jan 2024)), saksbehandlerIdent)
-
-        val endretDag = event?.dager?.single()
-        assertEquals(2 jan 2024, endretDag?.dato)
-        assertNull(endretDag?.fraAndreYtelserGrader)
-        assertNull(endretDag?.fraSykdomsgrad)
-        assertNull(endretDag?.fraArbeidsgrad)
-        assertNull(endretDag?.fraSykdomsgradFørFordeling)
-    }
-
-    @Test
-    fun `fra-verdiene er null når strømmen opprettes`() {
-        val event = ny(listOf(dag(1 jan 2024))).events.single()
-
-        assertTrue(
-            event.dager.all {
-                it.fraAndreYtelserGrader == null && it.fraSykdomsgrad == null && it.fraArbeidsgrad == null && it.fraSykdomsgradFørFordeling == null
-            },
-        )
-    }
-
-    @Test
-    fun `ny begrunnelse uten endret fordeling gir et nytt event`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-
-        val event =
-            graderteAndreYtelser.endre(listOf(dag(1 jan 2024, begrunnelse = "ny begrunnelse")), saksbehandlerIdent)
-
-        assertEquals(listOf("ny begrunnelse"), event?.dager?.map { it.begrunnelse })
-        assertEquals(listOf(dag(1 jan 2024, begrunnelse = "ny begrunnelse")), graderteAndreYtelser.dager)
-    }
-
-    @Test
-    fun `ingen event når alle dagene er like dagens tilstand`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-        val versjonFør = graderteAndreYtelser.versjon
-
-        val event = graderteAndreYtelser.endre(listOf(dag(1 jan 2024)), saksbehandlerIdent)
-
-        assertNull(event)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GraderteAndreYtelser.fraLagring(
+                listOf(hendelse(1, lagEndring(foreldrepenger, 1 jan 2024), lagEndring(null, 1 jan 2024))),
+            )
+        }
         assertEquals(1, graderteAndreYtelser.events.size)
-        assertEquals(versjonFør, graderteAndreYtelser.versjon)
     }
 
     @Test
-    fun `versjoner sorteres etter tidspunkt`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-        graderteAndreYtelser.endre(listOf(dag(1 jan 2024, sykdomsgrad = 10)), saksbehandlerIdent)
-        graderteAndreYtelser.endre(listOf(dag(1 jan 2024, sykdomsgrad = 20)), saksbehandlerIdent)
+    fun `datoene som ikke endrer noe tas ikke med i hendelsen`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024))
 
-        val versjoner = graderteAndreYtelser.events.map { it.versjon }
-        assertEquals(versjoner.sorted(), versjoner)
-        assertTrue(versjoner.all { it.version() == 7 })
+        val hendelse =
+            graderteAndreYtelser.endre(
+                listOf(
+                    lagEndring(omsorgspenger, 1 jan 2024, 2 jan 2024, 3 jan 2024),
+                    lagEndring(foreldrepenger, 4 jan 2024),
+                    lagEndring(null, 5 jan 2024, begrunnelse = "ingenting å fjerne"),
+                ),
+                saksbehandlerIdent,
+            )
+
+        assertEquals(
+            listOf(lagEndring(omsorgspenger, 1 jan 2024, 2 jan 2024, 3 jan 2024), lagEndring(foreldrepenger, 4 jan 2024)),
+            hendelse?.endringer,
+        )
     }
 
     @Test
-    fun `senere event overskriver tidligere for samme dato`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-        graderteAndreYtelser.endre(listOf(dag(1 jan 2024, sykdomsgrad = 10)), saksbehandlerIdent)
-        graderteAndreYtelser.endre(listOf(dag(1 jan 2024, sykdomsgrad = 20)), saksbehandlerIdent)
+    fun `lik fordeling med samme begrunnelse endrer ingenting`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024))
 
-        assertEquals(listOf(dag(1 jan 2024, sykdomsgrad = 20)), graderteAndreYtelser.dager)
+        val hendelse =
+            graderteAndreYtelser.endre(
+                listOf(lagEndring(foreldrepenger, 2 jan 2024), lagEndring(null, 3 jan 2024, begrunnelse = "ingenting å fjerne")),
+                saksbehandlerIdent,
+            )
+
+        assertNull(hendelse)
+        assertEquals(1, graderteAndreYtelser.events.size)
+        assertEquals(1L, graderteAndreYtelser.versjonsnummer)
     }
 
     @Test
-    fun `fraLagring gir samme tilstand som originalen, uavhengig av rekkefølgen eventene kommer i`() {
-        val original = ny(listOf(dag(1 jan 2024), dag(2 jan 2024)))
-        original.endre(listOf(dag(2 jan 2024, sykdomsgrad = 10)), saksbehandlerIdent)
-        original.endre(listOf(dag(2 jan 2024, sykdomsgrad = 20), dag(3 jan 2024)), saksbehandlerIdent)
+    fun `ny begrunnelse med lik fordeling er en endring`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024))
 
-        val gjenoppbygd = GraderteAndreYtelser.fraLagring(id, original.events.reversed())
+        val hendelse = graderteAndreYtelser.endre(listOf(lagEndring(foreldrepenger, 2 jan 2024, begrunnelse = "ny begrunnelse")), saksbehandlerIdent)
 
-        assertEquals(original.dager, gjenoppbygd.dager)
-        assertEquals(original.events, gjenoppbygd.events)
-        assertEquals(original.versjon, gjenoppbygd.versjon)
+        assertEquals(listOf(lagEndring(foreldrepenger, 2 jan 2024, begrunnelse = "ny begrunnelse")), hendelse?.endringer)
+        assertEquals("en begrunnelse", graderteAndreYtelser.begrunnelse(1 jan 2024))
+        assertEquals("ny begrunnelse", graderteAndreYtelser.begrunnelse(2 jan 2024))
     }
 
     @Test
-    fun `finnEvent finner eventet med gitt versjon`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-        val event = graderteAndreYtelser.endre(listOf(dag(1 jan 2024, sykdomsgrad = 10)), saksbehandlerIdent)!!
+    fun `nye hendelser får neste sekvensnummer og egne ID-er for versjonen og handlingen`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024))
 
-        assertEquals(event, graderteAndreYtelser.finnEvent(event.versjon))
-        assertNull(graderteAndreYtelser.finnEvent(UUID.randomUUID()))
+        val hendelse = graderteAndreYtelser.endre(listOf(lagEndring(omsorgspenger, 1 jan 2024)), saksbehandlerIdent)!!
+
+        assertEquals(2L, hendelse.sekvensnummer)
+        assertEquals(saksbehandlerIdent, hendelse.utførtAvSaksbehandlerIdent)
+        assertNotEquals(hendelse.versjonId.verdi, hendelse.handlingId.verdi)
+        assertNotEquals(graderteAndreYtelser.events.first().versjonId, hendelse.versjonId)
+        assertEquals(hendelse.versjonId, graderteAndreYtelser.versjonId)
+    }
+
+    @Test
+    fun `hendelser som ikke følger sekvensnummeret avvises`() {
+        assertFailsWith<IllegalArgumentException> {
+            GraderteAndreYtelser.fraLagring(listOf(hendelse(1, lagEndring(foreldrepenger, 1 jan 2024)), hendelse(3, lagEndring(omsorgspenger, 1 jan 2024))))
+        }
+    }
+
+    @Test
+    fun `fraLagring spiller av hendelsene i rekkefølgen til sekvensnummeret`() {
+        val første = hendelse(1, lagEndring(foreldrepenger, 1 jan 2024))
+        val andre = hendelse(2, lagEndring(omsorgspenger, 1 jan 2024))
+
+        val graderteAndreYtelser = GraderteAndreYtelser.fraLagring(listOf(andre, første))
+
+        assertEquals(mapOf(1 jan 2024 to omsorgspenger), graderteAndreYtelser.dager)
+        assertEquals(listOf(første, andre), graderteAndreYtelser.events)
+        assertEquals(andre.versjonId, graderteAndreYtelser.versjonId)
     }
 
     @Test
     fun `tilstandVedVersjon gir tilstanden slik den var i versjonen`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024), dag(2 jan 2024)))
-        val førsteEvent = graderteAndreYtelser.events.single()
-        val andreEvent = graderteAndreYtelser.endre(listOf(dag(2 jan 2024, sykdomsgrad = 10)), saksbehandlerIdent)!!
-        graderteAndreYtelser.endre(listOf(dag(1 jan 2024, sykdomsgrad = 20), dag(3 jan 2024)), saksbehandlerIdent)
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024))
+        val andre = graderteAndreYtelser.endre(listOf(lagEndring(omsorgspenger, 2 jan 2024)), saksbehandlerIdent)!!
+        graderteAndreYtelser.endre(listOf(lagEndring(null, 1 jan 2024, 2 jan 2024)), saksbehandlerIdent)
 
-        val tilstandVedAndreVersjon = graderteAndreYtelser.tilstandVedVersjon(andreEvent.versjon)!!
+        val tilstand = graderteAndreYtelser.tilstandVedVersjon(andre.versjonId)!!
 
-        assertEquals(id, tilstandVedAndreVersjon.id)
-        assertEquals(andreEvent.versjon, tilstandVedAndreVersjon.versjon)
-        assertEquals(listOf(dag(1 jan 2024), dag(2 jan 2024, sykdomsgrad = 10)), tilstandVedAndreVersjon.dager)
-        assertEquals(listOf(førsteEvent, andreEvent), tilstandVedAndreVersjon.events)
+        assertEquals(mapOf(1 jan 2024 to foreldrepenger, 2 jan 2024 to omsorgspenger), tilstand.dager)
+        assertEquals(2L, tilstand.versjonsnummer)
+        assertEquals(andre.versjonId, tilstand.versjonId)
+        assertNull(graderteAndreYtelser.tilstandVedVersjon(GraderteAndreYtelserVersjonId(UUID.randomUUID())))
     }
 
     @Test
-    fun `tilstandVedVersjon med siste versjon gir gjeldende tilstand`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-        graderteAndreYtelser.endre(listOf(dag(1 jan 2024, sykdomsgrad = 10)), saksbehandlerIdent)
+    fun `finnHendelse finner hendelsen med handlingId`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024))
+        val hendelse = graderteAndreYtelser.events.single()
 
-        val tilstandVedSisteVersjon = graderteAndreYtelser.tilstandVedVersjon(graderteAndreYtelser.versjon)!!
-
-        assertEquals(graderteAndreYtelser.dager, tilstandVedSisteVersjon.dager)
-        assertEquals(graderteAndreYtelser.events, tilstandVedSisteVersjon.events)
+        assertEquals(hendelse, graderteAndreYtelser.finnHendelse(hendelse.handlingId))
+        assertNull(graderteAndreYtelser.finnHendelse(HandlingId(hendelse.versjonId.verdi)))
     }
 
     @Test
-    fun `tilstandVedVersjon med ukjent versjon gir null`() {
-        assertNull(ny(listOf(dag(1 jan 2024))).tilstandVedVersjon(UUID.randomUUID()))
-    }
-
-    @Test
-    fun `dag med trekk får vurdering etter § 8-13 andre ledd`() {
-        val event =
-            ny(listOf(dag(1 jan 2024, mapOf(FORELDREPENGER to 50), sykdomsgrad = 30, arbeidsgrad = 20, sykdomsgradFørFordeling = 80)))
-                .events
-                .single()
-
-        assertEquals(vurderingEtter813AndreLedd(event), event.dager.single().vurdering)
-    }
-
-    @Test
-    fun `dag der ytelsene bare er tatt fra arbeidet får vurdering selv om trekket er 0`() {
-        val event =
-            ny(listOf(dag(1 jan 2024, mapOf(PLEIEPENGER to 20), sykdomsgrad = 50, arbeidsgrad = 30, sykdomsgradFørFordeling = 50)))
-                .events
-                .single()
-
-        assertEquals(vurderingEtter813AndreLedd(event), event.dager.single().vurdering)
-    }
-
-    @Test
-    fun `dag der ytelsene er fjernet får ingen vurdering`() {
-        val graderteAndreYtelser = ny(listOf(dag(1 jan 2024)))
-
-        val event =
+    fun `endrede dager har fordelingen dagen hadde før hendelsen`() {
+        val graderteAndreYtelser = lag(lagEndring(foreldrepenger, 1 jan 2024))
+        val hendelse =
             graderteAndreYtelser.endre(
-                listOf(dag(1 jan 2024, andreYtelserGrader = emptyMap(), sykdomsgrad = 80, arbeidsgrad = 20, begrunnelse = "ytelsen er avslått")),
+                listOf(lagEndring(omsorgspenger, 1 jan 2024, 2 jan 2024), lagEndring(null, 3 jan 2024)),
                 saksbehandlerIdent,
             )
+        val fjerning = graderteAndreYtelser.endre(listOf(lagEndring(null, 1 jan 2024, begrunnelse = "fjernet")), saksbehandlerIdent)!!
 
-        assertNull(event?.dager?.single()?.vurdering)
+        assertEquals(
+            listOf(
+                GraderteAndreYtelserEndretDag(1 jan 2024, til = omsorgspenger, fra = foreldrepenger, begrunnelse = "en begrunnelse"),
+                GraderteAndreYtelserEndretDag(2 jan 2024, til = omsorgspenger, fra = null, begrunnelse = "en begrunnelse"),
+            ),
+            graderteAndreYtelser.endredeDager(hendelse!!),
+        )
+        assertEquals(
+            listOf(GraderteAndreYtelserEndretDag(1 jan 2024, til = null, fra = omsorgspenger, begrunnelse = "fjernet")),
+            graderteAndreYtelser.endredeDager(fjerning),
+        )
     }
 
-    private fun vurderingEtter813AndreLedd(event: GraderteAndreYtelserEvent) =
-        Vurdering(
-            vilkårskode = Vilkårskode.GRADERT_ANNEN_YTELSE_REDUSERER_UTMÅLING,
-            lovreferanse =
-                Lovreferanse(
-                    lov = "folketrygdloven",
-                    paragraf = "8-13",
-                    avsnitt = 2,
-                    setning = null,
-                    bokstav = null,
-                    iKraftFra = LocalDate.of(1997, 5, 1),
+    @Test
+    fun `dager fra Speil med lik fordeling og begrunnelse blir én endring også når datoene har hull`() {
+        val endringer =
+            endringerFraDager(
+                listOf(
+                    lagDag(3 jan 2024),
+                    lagDag(1 jan 2024),
+                    lagDag(2 jan 2024),
+                    lagDag(4 jan 2024, begrunnelse = "annen begrunnelse"),
+                    lagDag(6 jan 2024),
+                    lagDag(7 jan 2024, andreYtelserGrader = emptyMap(), sykdomsgrad = 80, arbeidsgrad = 20),
                 ),
-            vurdertTidspunkt = event.tidspunkt,
-        )
+            )
 
-    private fun ny(dager: List<GraderteAndreYtelserDag>) =
-        GraderteAndreYtelser.ny(
-            id = id,
-            dager = dager,
-            saksbehandlerIdent = saksbehandlerIdent,
+        assertEquals(
+            listOf(
+                lagEndring(foreldrepenger, 1 jan 2024, 2 jan 2024, 3 jan 2024, 6 jan 2024),
+                lagEndring(foreldrepenger, 4 jan 2024, begrunnelse = "annen begrunnelse"),
+                lagEndring(null, 7 jan 2024),
+            ),
+            endringer,
         )
+    }
 
-    private fun dag(
-        dato: LocalDate,
-        andreYtelserGrader: Map<GraderteAndreYtelserType, Grad> = mapOf(FORELDREPENGER to 50),
-        sykdomsgrad: Grad = 30,
-        arbeidsgrad: Grad = 20,
-        sykdomsgradFørFordeling: Grad = sykdomsgrad + andreYtelserGrader.values.sum(),
-        begrunnelse: String = "en begrunnelse",
-    ) = GraderteAndreYtelserDag(
-        dato = dato,
-        andreYtelserGrader = andreYtelserGrader,
-        sykdomsgrad = sykdomsgrad,
-        arbeidsgrad = arbeidsgrad,
-        sykdomsgradFørFordeling = sykdomsgradFørFordeling,
-        begrunnelse = begrunnelse,
+    private fun lag(vararg endringer: Endring) = requireNotNull(GraderteAndreYtelser.ny(id, endringer.toList(), saksbehandlerIdent))
+
+    private fun hendelse(
+        sekvensnummer: Long,
+        vararg endringer: Endring,
+    ) = SaksbehandlerEndretGraderteAndreYtelserEvent(
+        graderteAndreYtelserId = id,
+        sekvensnummer = sekvensnummer,
+        versjonId = GraderteAndreYtelserVersjonId(UUID.randomUUID()),
+        handlingId = HandlingId(UUID.randomUUID()),
+        tidspunkt = Instant.now(),
+        utførtAvSaksbehandlerIdent = saksbehandlerIdent,
+        endringer = endringer.toList(),
     )
 }

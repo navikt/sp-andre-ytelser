@@ -5,33 +5,38 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 
-data class GraderteAndreYtelserEvent(
-    val versjon: UUID,
+@JvmInline
+value class GraderteAndreYtelserVersjonId(
+    val verdi: UUID,
+)
+
+@JvmInline
+value class HandlingId(
+    val verdi: UUID,
+)
+
+data class SaksbehandlerEndretGraderteAndreYtelserEvent(
+    val graderteAndreYtelserId: GraderteAndreYtelserId,
+    val sekvensnummer: Long,
+    val versjonId: GraderteAndreYtelserVersjonId,
+    val handlingId: HandlingId,
     val tidspunkt: Instant,
     val utførtAvSaksbehandlerIdent: NavIdent,
-    val dager: List<GraderteAndreYtelserEndretDag>,
+    val endringer: List<Endring>,
+)
+
+data class Endring(
+    val datoer: Set<LocalDate>,
+    val ytelsesfordeling: Ytelsesfordeling?,
+    val begrunnelse: String,
 )
 
 data class GraderteAndreYtelserEndretDag(
     val dato: LocalDate,
-    val andreYtelserGrader: Map<GraderteAndreYtelserType, Grad>,
-    val sykdomsgrad: Grad,
-    val arbeidsgrad: Grad,
-    val sykdomsgradFørFordeling: Grad,
+    val til: Ytelsesfordeling?,
+    val fra: Ytelsesfordeling?,
     val begrunnelse: String,
-    val fraAndreYtelserGrader: Map<GraderteAndreYtelserType, Grad>?,
-    val fraSykdomsgrad: Grad?,
-    val fraArbeidsgrad: Grad?,
-    val fraSykdomsgradFørFordeling: Grad?,
-    val vurdering: Vurdering?,
 ) {
-    fun tilGraderteAndreYtelserDag() =
-        GraderteAndreYtelserDag(
-            dato = dato,
-            andreYtelserGrader = andreYtelserGrader,
-            sykdomsgrad = sykdomsgrad,
-            arbeidsgrad = arbeidsgrad,
-            sykdomsgradFørFordeling = sykdomsgradFørFordeling,
-            begrunnelse = begrunnelse,
-        )
+    val tilUtfylt: Ytelsesfordeling get() = til ?: requireNotNull(fra).utenFordeling()
+    val fraUtfylt: Ytelsesfordeling get() = fra ?: requireNotNull(til).utenFordeling()
 }
