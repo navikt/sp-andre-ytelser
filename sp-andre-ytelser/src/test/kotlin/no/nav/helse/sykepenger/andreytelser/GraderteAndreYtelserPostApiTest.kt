@@ -365,16 +365,6 @@ internal class GraderteAndreYtelserPostApiTest {
         assertIngentingLagret()
     }
 
-    @Test
-    fun `tar imot versjon som navn på versjonsnummeret i overgangen`() {
-        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))))
-
-        val svar = send(request(versjonsnummer = 1, endringer = listOf(endring(23 sep 2024, begrunnelse = "ny")), versjonsfelt = "versjon"))
-
-        assertEquals(HttpStatusCode.NoContent, svar.status)
-        assertEquals(2, lagret()?.versjonsnummer)
-    }
-
     private data class Svar(
         val status: HttpStatusCode,
         val body: String,
@@ -453,12 +443,11 @@ internal class GraderteAndreYtelserPostApiTest {
         yrkesaktivitet: String = "ARBEIDSTAKER",
         organisasjonsnummer: String? = this.organisasjonsnummer,
         vedtaksperiodeId: UUID? = UUID.randomUUID(),
-        versjonsfelt: String = "versjonsnummer",
     ) = """
         {
           "yrkesaktivitet": "$yrkesaktivitet",
           "organisasjonsnummer": ${organisasjonsnummer?.let { "\"$it\"" }},
-          "$versjonsfelt": $versjonsnummer,
+          "versjonsnummer": $versjonsnummer,
           ${vedtaksperiodeId?.let { "\"vedtaksperiodeId\": \"$it\"," }.orEmpty()}
           "endringer": [${endringer.joinToString(",") { it.json() }}]
         }

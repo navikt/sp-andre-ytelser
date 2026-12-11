@@ -157,23 +157,13 @@ private class Forespørsel(
     val endringer: List<Endring>,
 )
 
-// Speil sendte versjonsnummeret i feltet versjon før navikt/sas-issues#621. Vi tar imot begge navnene til Speil sender versjonsnummer.
-private class VersjonFørOvergangen(
-    val versjon: Long?,
-)
-
 private fun lesForespørsel(body: JsonNode): Forespørsel =
     try {
         val request = objectMapper.treeToValue(body, ApiEndreGraderteAndreYtelserRequest::class.java)
         Forespørsel(
             yrkesaktivitet = request.yrkesaktivitet,
             organisasjonsnummer = request.organisasjonsnummer,
-            versjonsnummer =
-                if (body.has("versjonsnummer")) {
-                    request.versjonsnummer
-                } else {
-                    objectMapper.treeToValue(body, VersjonFørOvergangen::class.java).versjon
-                },
+            versjonsnummer = request.versjonsnummer,
             vedtaksperiodeId = request.vedtaksperiodeId,
             endringer = request.endringer.map { it.tilDomene() },
         )
