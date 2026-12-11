@@ -82,7 +82,6 @@ internal class GraderteAndreYtelserApiTest {
               {
                 "yrkesaktivitet": "ARBEIDSTAKER",
                 "organisasjonsnummer": "$organisasjonsnummer",
-                "versjon": "${andreEvent.versjonId.verdi}",
                 "versjonsnummer": 2,
                 "versjonId": "${andreEvent.versjonId.verdi}",
                 "dager": [
@@ -91,7 +90,6 @@ internal class GraderteAndreYtelserApiTest {
                 ],
                 "events": [
                   {
-                    "versjon": "${førsteEvent.versjonId.verdi}",
                     "versjonsnummer": 1,
                     "versjonId": "${førsteEvent.versjonId.verdi}",
                     "utfortAvSaksbehandlerIdent": "$saksbehandlerIdent",
@@ -107,7 +105,6 @@ internal class GraderteAndreYtelserApiTest {
                     ]
                   },
                   {
-                    "versjon": "${andreEvent.versjonId.verdi}",
                     "versjonsnummer": 2,
                     "versjonId": "${andreEvent.versjonId.verdi}",
                     "utfortAvSaksbehandlerIdent": "$saksbehandlerIdent",
@@ -187,7 +184,6 @@ internal class GraderteAndreYtelserApiTest {
             {
               "yrkesaktivitet": "ARBEIDSTAKER",
               "organisasjonsnummer": "$organisasjonsnummer",
-              "versjon": "$førsteVersjon",
               "versjonsnummer": 1,
               "versjonId": "$førsteVersjon",
               "dager": [
@@ -195,7 +191,6 @@ internal class GraderteAndreYtelserApiTest {
               ],
               "events": [
                 {
-                  "versjon": "$førsteVersjon",
                   "versjonsnummer": 1,
                   "versjonId": "$førsteVersjon",
                   "utfortAvSaksbehandlerIdent": "$saksbehandlerIdent",
@@ -224,7 +219,7 @@ internal class GraderteAndreYtelserApiTest {
 
         assertEquals(HttpStatusCode.OK, response.status)
         val body = jacksonObjectMapper().readTree(response.body)
-        assertEquals(graderteAndreYtelser.gjeldendeVersjonId.toString(), body["versjon"].asString())
+        assertEquals(graderteAndreYtelser.gjeldendeVersjonId.toString(), body["versjonId"].asString())
         assertEquals(30, body["dager"][0]["sykdomsgrad"].asInt())
         assertEquals(2, body["events"].size())
     }

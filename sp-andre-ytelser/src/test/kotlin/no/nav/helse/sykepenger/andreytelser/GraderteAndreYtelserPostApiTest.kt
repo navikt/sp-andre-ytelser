@@ -59,7 +59,7 @@ internal class GraderteAndreYtelserPostApiTest {
         val svar =
             send(
                 request(
-                    versjon = null,
+                    versjonsnummer = null,
                     endringer = listOf(endring(23 sep 2024, begrunnelse = "første sett med datoer"), endring(24 sep 2024, begrunnelse = "andre sett med datoer")),
                 ),
             )
@@ -90,17 +90,17 @@ internal class GraderteAndreYtelserPostApiTest {
         val første = endring(23 sep 2024, 24 sep 2024, begrunnelse = "første sett med datoer")
         val andre = endring(25 sep 2024, fordeling = fordeling(foreldrepenger = 20, sykdomsgrad = 60), begrunnelse = "andre sett med datoer")
 
-        send(request(versjon = null, endringer = listOf(første, andre)))
+        send(request(versjonsnummer = null, endringer = listOf(første, andre)))
 
         val lagret = assertNotNull(lagret())
         assertEquals(listOf(første.tilDomene(), andre.tilDomene()), lagret.events.single().endringer)
     }
 
     @Test
-    fun `legger saksbehandlerhandling i outboxen før endringsmeldingen`() {
-        val behandlingId = UUID.randomUUID()
+    fun `legger saksbehandlerhandling med vedtaksperioden i outboxen før endringsmeldingen`() {
+        val vedtaksperiodeId = UUID.randomUUID()
 
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024)), behandlingId = behandlingId, vedtaksperiodeId = null))
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024)), vedtaksperiodeId = vedtaksperiodeId))
 
         val event = assertNotNull(lagret()).events.single()
         assertEquals(
@@ -113,45 +113,24 @@ internal class GraderteAndreYtelserPostApiTest {
             assertEquals("GRADERTE_ANDRE_YTELSER_ENDRET", it["handlingType"].asString())
             assertEquals(true, it["kreverTotrinnsvurdering"].asBoolean())
             assertEquals(event.tidspunkt, Instant.parse(it["tidspunkt"].asString()))
-            assertEquals(behandlingId, it.uuid("behandlingId"))
-            assertTrue(it.path("vedtaksperiodeId").isMissingNode)
-        }
-    }
-
-    @Test
-    fun `saksbehandlerhandling får vedtaksperiodeId når forespørselen har det`() {
-        val vedtaksperiodeId = UUID.randomUUID()
-
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024)), behandlingId = null, vedtaksperiodeId = vedtaksperiodeId))
-
-        assertEquals(HttpStatusCode.NoContent, svar.status)
-        saksbehandlerhandlinger().single().also {
             assertEquals(vedtaksperiodeId, it.uuid("vedtaksperiodeId"))
             assertTrue(it.path("behandlingId").isMissingNode)
         }
     }
 
     @Test
-    fun `avviser forespørsel med både behandlingId og vedtaksperiodeId`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024)), behandlingId = UUID.randomUUID(), vedtaksperiodeId = UUID.randomUUID()))
+    fun `avviser forespørsel uten vedtaksperiodeId`() {
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024)), vedtaksperiodeId = null))
 
-        assertFeil(svar, "UGYLDIG_KOBLING")
-        assertIngentingLagret()
-    }
-
-    @Test
-    fun `avviser forespørsel uten behandlingId og vedtaksperiodeId`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024)), behandlingId = null, vedtaksperiodeId = null))
-
-        assertFeil(svar, "UGYLDIG_KOBLING")
+        assertEquals(HttpStatusCode.BadRequest, svar.status)
         assertIngentingLagret()
     }
 
     @Test
     fun `lagring med gjeldende sekvensnummer endrer bare datoene den inneholder og gir neste sekvensnummer`() {
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024, 24 sep 2024))))
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, 24 sep 2024))))
 
-        val svar = send(request(versjon = 1, endringer = listOf(endring(24 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))))
+        val svar = send(request(versjonsnummer = 1, endringer = listOf(endring(24 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))))
 
         assertEquals(HttpStatusCode.NoContent, svar.status)
         val lagret = assertNotNull(lagret())
@@ -163,9 +142,9 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `lagring uten virkning gir 204 uten hendelse og uten meldinger`() {
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024))))
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))))
 
-        val svar = send(request(versjon = 1, endringer = listOf(endring(23 sep 2024), endring(24 sep 2024, fordeling = null))))
+        val svar = send(request(versjonsnummer = 1, endringer = listOf(endring(23 sep 2024), endring(24 sep 2024, fordeling = null))))
 
         assertEquals(HttpStatusCode.NoContent, svar.status)
         assertEquals(1, lagret()?.events?.size)
@@ -175,7 +154,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `første lagring som bare fjerner ytelser, lagrer ingenting`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024, fordeling = null))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, fordeling = null))))
 
         assertEquals(HttpStatusCode.NoContent, svar.status)
         assertIngentingLagret()
@@ -183,10 +162,10 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser utdatert sekvensnummer`() {
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024))))
-        send(request(versjon = 1, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))))
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))))
+        send(request(versjonsnummer = 1, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))))
 
-        val svar = send(request(versjon = 1, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 20)))))
+        val svar = send(request(versjonsnummer = 1, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 20)))))
 
         assertFeil(svar, "UTDATERT_TILSTAND", HttpStatusCode.Conflict)
         assertEquals(2, lagret()?.events?.size)
@@ -195,18 +174,18 @@ internal class GraderteAndreYtelserPostApiTest {
     }
 
     @Test
-    fun `avviser endring uten versjon når graderte andre ytelser finnes`() {
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024))))
+    fun `avviser endring uten versjonsnummer når graderte andre ytelser finnes`() {
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))))
 
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))))
 
         assertFeil(svar, "UTDATERT_TILSTAND", HttpStatusCode.Conflict)
         assertEquals(1, lagret()?.events?.size)
     }
 
     @Test
-    fun `avviser versjon når graderte andre ytelser ikke finnes`() {
-        val svar = send(request(versjon = 1, endringer = listOf(endring(23 sep 2024))))
+    fun `avviser versjonsnummer når graderte andre ytelser ikke finnes`() {
+        val svar = send(request(versjonsnummer = 1, endringer = listOf(endring(23 sep 2024))))
 
         assertFeil(svar, "UTDATERT_TILSTAND", HttpStatusCode.Conflict)
         assertIngentingLagret()
@@ -214,7 +193,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `svarer 409 når en annen har lagret samme versjon samtidig`() {
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024))))
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))))
         val outboxFør = outboxmeldinger().size
         val samtidig =
             InMemoryTransaksjonProvider(
@@ -225,7 +204,7 @@ internal class GraderteAndreYtelserPostApiTest {
                 outbox = transaksjonProvider.outbox,
             )
 
-        val svar = send(request(versjon = 1, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))), transaksjoner = samtidig)
+        val svar = send(request(versjonsnummer = 1, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))), transaksjoner = samtidig)
 
         assertFeil(svar, "UTDATERT_TILSTAND", HttpStatusCode.Conflict)
         assertEquals(1, lagret()?.events?.size)
@@ -234,9 +213,9 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `ny begrunnelse alene gir ny versjon`() {
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024))))
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))))
 
-        send(request(versjon = 1, endringer = listOf(endring(23 sep 2024, begrunnelse = "ny dokumentasjon"))))
+        send(request(versjonsnummer = 1, endringer = listOf(endring(23 sep 2024, begrunnelse = "ny dokumentasjon"))))
 
         val lagret = assertNotNull(lagret())
         assertEquals(2, lagret.events.size)
@@ -245,9 +224,9 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `endring uten ytelsesfordeling fjerner ytelsene`() {
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024, 24 sep 2024))))
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, 24 sep 2024))))
 
-        val svar = send(request(versjon = 1, endringer = listOf(endring(24 sep 2024, fordeling = null, begrunnelse = "feilregistrert"))))
+        val svar = send(request(versjonsnummer = 1, endringer = listOf(endring(24 sep 2024, fordeling = null, begrunnelse = "feilregistrert"))))
 
         assertEquals(HttpStatusCode.NoContent, svar.status)
         val lagret = assertNotNull(lagret())
@@ -260,8 +239,8 @@ internal class GraderteAndreYtelserPostApiTest {
     fun `ulike organisasjonsnumre gir hver sin strøm`() {
         val annetOrganisasjonsnummer = lagOrganisasjonsnummer()
 
-        send(request(versjon = null, endringer = listOf(endring(23 sep 2024))))
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024)), organisasjonsnummer = annetOrganisasjonsnummer))
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024)), organisasjonsnummer = annetOrganisasjonsnummer))
 
         assertEquals(HttpStatusCode.NoContent, svar.status)
         assertEquals(
@@ -275,7 +254,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `godtar frilans uten organisasjonsnummer`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024)), yrkesaktivitet = "FRILANS", organisasjonsnummer = null))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024)), yrkesaktivitet = "FRILANS", organisasjonsnummer = null))
 
         assertEquals(HttpStatusCode.NoContent, svar.status)
         assertNotNull(transaksjonProvider.graderteAndreYtelser.finn(GraderteAndreYtelserId(identitetsnummer, Yrkesaktivitetstype.FRILANS, null)))
@@ -285,14 +264,14 @@ internal class GraderteAndreYtelserPostApiTest {
     fun `lagrer helgedager som andre dager`() {
         val datoer = arrayOf(27 sep 2024, 28 sep 2024, 29 sep 2024, 30 sep 2024)
 
-        send(request(versjon = null, endringer = listOf(endring(*datoer))))
+        send(request(versjonsnummer = null, endringer = listOf(endring(*datoer))))
 
         assertEquals(datoer.toSet(), lagret()?.dager?.keys)
     }
 
     @Test
     fun `avviser samme dato i to endringer`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024), endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024), endring(23 sep 2024, fordeling = fordeling(sykdomsgrad = 10)))))
 
         assertFeil(svar, "OVERLAPPENDE_DATOER")
         assertIngentingLagret()
@@ -300,7 +279,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser ytelsesfordeling uten ytelser`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(foreldrepenger = null, sykdomsgrad = 80, arbeidsgrad = 20, sykdomsgradFørFordeling = 80)))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(foreldrepenger = null, sykdomsgrad = 80, arbeidsgrad = 20, sykdomsgradFørFordeling = 80)))))
 
         assertFeil(svar, "MANGLER_YTELSER")
         assertIngentingLagret()
@@ -308,7 +287,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser grad utenfor grensene`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgradFørFordeling = 101)))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgradFørFordeling = 101)))))
 
         assertFeil(svar, "GRAD_UTENFOR_GRENSER")
         assertIngentingLagret()
@@ -316,7 +295,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser grader som ikke summerer til 100`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(arbeidsgrad = 21)))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(arbeidsgrad = 21)))))
 
         assertFeil(svar, "SUM_ER_IKKE_100")
         assertIngentingLagret()
@@ -324,7 +303,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser arbeidsgrad som øker`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(foreldrepenger = 30, sykdomsgrad = 30, arbeidsgrad = 40, sykdomsgradFørFordeling = 70)))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(foreldrepenger = 30, sykdomsgrad = 30, arbeidsgrad = 40, sykdomsgradFørFordeling = 70)))))
 
         assertFeil(svar, "ARBEIDSGRAD_OKER")
         assertIngentingLagret()
@@ -332,7 +311,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser endring med blank begrunnelse`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024), endring(24 sep 2024, fordeling = null, begrunnelse = " "))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024), endring(24 sep 2024, fordeling = null, begrunnelse = " "))))
 
         assertFeil(svar, "MANGLER_BEGRUNNELSE")
         assertIngentingLagret()
@@ -340,7 +319,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser forespørsel uten endringer`() {
-        val svar = send(request(versjon = null, endringer = emptyList()))
+        val svar = send(request(versjonsnummer = null, endringer = emptyList()))
 
         assertFeil(svar, "MANGLER_ENDRINGER")
         assertIngentingLagret()
@@ -348,7 +327,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser endring uten datoer`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024), endring())))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024), endring())))
 
         assertFeil(svar, "MANGLER_ENDRINGER")
         assertIngentingLagret()
@@ -356,7 +335,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `avviser ytelsesfordeling uten sykdomsgrad før fordeling`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgradFørFordeling = null)))))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgradFørFordeling = null)))))
 
         assertEquals(HttpStatusCode.BadRequest, svar.status)
         assertIngentingLagret()
@@ -364,7 +343,7 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `validerer før versjonen sjekkes`() {
-        val svar = send(request(versjon = 7, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgradFørFordeling = 101)))))
+        val svar = send(request(versjonsnummer = 7, endringer = listOf(endring(23 sep 2024, fordeling = fordeling(sykdomsgradFørFordeling = 101)))))
 
         assertFeil(svar, "GRAD_UTENFOR_GRENSER")
         assertIngentingLagret()
@@ -380,56 +359,20 @@ internal class GraderteAndreYtelserPostApiTest {
 
     @Test
     fun `krever skrivetilgang`() {
-        val svar = send(request(versjon = null, endringer = listOf(endring(23 sep 2024))), grupper = listOf("les"))
+        val svar = send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))), grupper = listOf("les"))
 
         assertEquals(HttpStatusCode.Forbidden, svar.status)
         assertIngentingLagret()
     }
 
     @Test
-    fun `tar imot det gamle formatet med dager og UUID som versjon i overgangen`() {
-        val første = send(requestMedDager(versjon = null, dager = listOf(dag(23 sep 2024), dag(24 sep 2024))))
-        val førsteVersjon = assertNotNull(lagret()).gjeldendeVersjonId
+    fun `tar imot versjon som navn på versjonsnummeret i overgangen`() {
+        send(request(versjonsnummer = null, endringer = listOf(endring(23 sep 2024))))
 
-        val andre = send(requestMedDager(versjon = førsteVersjon, dager = listOf(dagUtenYtelser(24 sep 2024))))
+        val svar = send(request(versjonsnummer = 1, endringer = listOf(endring(23 sep 2024, begrunnelse = "ny")), versjonsfelt = "versjon"))
 
-        assertEquals(HttpStatusCode.OK, første.status)
-        assertEquals(førsteVersjon, første.json.uuid("versjon"))
-        assertEquals(HttpStatusCode.OK, andre.status)
-        val lagret = assertNotNull(lagret())
-        assertEquals(lagret.gjeldendeVersjonId, andre.json.uuid("versjon"))
-        assertEquals(2, lagret.versjonsnummer)
-        assertEquals(setOf(23 sep 2024), lagret.dager.keys)
-        assertEquals(2, saksbehandlerhandlinger().size)
-    }
-
-    @Test
-    fun `svarer som før med MANGLER_ENDRINGER når det gamle formatet ikke har virkning`() {
-        send(requestMedDager(versjon = null, dager = listOf(dag(23 sep 2024))))
-        val versjon = assertNotNull(lagret()).gjeldendeVersjonId
-
-        val svar = send(requestMedDager(versjon = versjon, dager = listOf(dag(23 sep 2024))))
-
-        assertFeil(svar, "MANGLER_ENDRINGER")
-        assertEquals(1, lagret()?.events?.size)
-    }
-
-    @Test
-    fun `avviser utdatert UUID-versjon i det gamle formatet`() {
-        send(requestMedDager(versjon = null, dager = listOf(dag(23 sep 2024))))
-
-        val svar = send(requestMedDager(versjon = UUID.randomUUID(), dager = listOf(dag(23 sep 2024, begrunnelse = "ny"))))
-
-        assertFeil(svar, "UTDATERT_TILSTAND", HttpStatusCode.Conflict)
-        assertEquals(1, lagret()?.events?.size)
-    }
-
-    @Test
-    fun `validerer det gamle formatet med de samme reglene`() {
-        val svar = send(requestMedDager(versjon = null, dager = listOf(dag(23 sep 2024, begrunnelse = " "))))
-
-        assertFeil(svar, "MANGLER_BEGRUNNELSE")
-        assertIngentingLagret()
+        assertEquals(HttpStatusCode.NoContent, svar.status)
+        assertEquals(2, lagret()?.versjonsnummer)
     }
 
     private data class Svar(
@@ -505,33 +448,19 @@ internal class GraderteAndreYtelserPostApiTest {
     private fun JsonNode.uuid(felt: String) = UUID.fromString(this[felt].asString())
 
     private fun request(
-        versjon: Long?,
+        versjonsnummer: Long?,
         endringer: List<EndringJson>,
         yrkesaktivitet: String = "ARBEIDSTAKER",
         organisasjonsnummer: String? = this.organisasjonsnummer,
-        behandlingId: UUID? = null,
         vedtaksperiodeId: UUID? = UUID.randomUUID(),
+        versjonsfelt: String = "versjonsnummer",
     ) = """
         {
           "yrkesaktivitet": "$yrkesaktivitet",
           "organisasjonsnummer": ${organisasjonsnummer?.let { "\"$it\"" }},
-          "versjon": $versjon,
-          ${behandlingId?.let { "\"behandlingId\": \"$it\"," }.orEmpty()}
+          "$versjonsfelt": $versjonsnummer,
           ${vedtaksperiodeId?.let { "\"vedtaksperiodeId\": \"$it\"," }.orEmpty()}
           "endringer": [${endringer.joinToString(",") { it.json() }}]
-        }
-        """.trimIndent()
-
-    private fun requestMedDager(
-        versjon: UUID?,
-        dager: List<String>,
-    ) = """
-        {
-          "yrkesaktivitet": "ARBEIDSTAKER",
-          "organisasjonsnummer": "$organisasjonsnummer",
-          "versjon": ${versjon?.let { "\"$it\"" }},
-          "behandlingId": "${UUID.randomUUID()}",
-          "dager": [${dager.joinToString(",")}]
         }
         """.trimIndent()
 
@@ -579,11 +508,4 @@ internal class GraderteAndreYtelserPostApiTest {
         arbeidsgrad: Int = 100 - (foreldrepenger ?: 0) - sykdomsgrad,
         sykdomsgradFørFordeling: Int? = 100 - arbeidsgrad,
     ) = FordelingJson(foreldrepenger, sykdomsgrad, arbeidsgrad, sykdomsgradFørFordeling)
-
-    private fun dag(
-        dato: LocalDate,
-        begrunnelse: String = "en begrunnelse",
-    ) = """{ "dato": "$dato", "andreYtelserGrader": { "FORELDREPENGER": 50 }, "sykdomsgrad": 30, "arbeidsgrad": 20, "sykdomsgradFørFordeling": 80, "begrunnelse": "$begrunnelse" }"""
-
-    private fun dagUtenYtelser(dato: LocalDate) = """{ "dato": "$dato", "andreYtelserGrader": {}, "sykdomsgrad": 80, "arbeidsgrad": 20, "sykdomsgradFørFordeling": 80, "begrunnelse": "en begrunnelse" }"""
 }
