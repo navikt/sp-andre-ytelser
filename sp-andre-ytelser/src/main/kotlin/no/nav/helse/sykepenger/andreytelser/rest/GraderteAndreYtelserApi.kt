@@ -7,11 +7,13 @@ import io.github.smiley4.ktoropenapi.get
 import io.github.smiley4.ktoropenapi.post
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.principal
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseContextualSerialization
+import no.nav.helse.sykepenger.andreytelser.Endring
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelser
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserDag
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserEndretDag
@@ -26,6 +28,7 @@ import no.nav.helse.sykepenger.andreytelser.SamtidigEndringException
 import no.nav.helse.sykepenger.andreytelser.TransaksjonProvider
 import no.nav.helse.sykepenger.andreytelser.Transaksjonskontekst
 import no.nav.helse.sykepenger.andreytelser.Yrkesaktivitetstype
+import no.nav.helse.sykepenger.andreytelser.Ytelsesfordeling
 import no.nav.helse.sykepenger.andreytelser.endringerFraDager
 import no.nav.helse.sykepenger.andreytelser.graderteAndreYtelserEndret
 import no.nav.helse.sykepenger.andreytelser.rammeverk.openapi.feilsvar
@@ -37,6 +40,9 @@ import no.nav.sykepenger.libs.ktor.auth.Tilgang
 import no.nav.sykepenger.libs.logging.MdcKey
 import no.nav.sykepenger.libs.logging.medMdc
 import no.nav.sykepenger.libs.logging.navngittLogger
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -92,25 +98,23 @@ internal fun Route.graderteAndreYtelserApi(
             uuidStiparameter("personPseudoId")
             body<ApiEndreGraderteAndreYtelserRequest>()
         }
-        response { code(HttpStatusCode.OK) { body<ApiEndreGraderteAndreYtelserResponse>() } }
+        response { code(HttpStatusCode.NoContent) { description = "Endringene er lagret, eller de hadde ingen virkning" } }
         feilsvar(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.NotFound, HttpStatusCode.Conflict)
     }) {
         val ident = personTilgang.identMedTilgang(call, Tilgang.Skriv) ?: return@post
         val saksbehandlerIdent = call.principal<SaksbehandlerPrincipal>()!!.saksbehandler.navIdent
-        val request = call.receive<ApiEndreGraderteAndreYtelserRequest>()
-        val dager = request.dager.map { it.tilDomene() }
-        val kobling = request.kobling()
-        if (kobling == null) {
+        val forespørsel = lesForespørsel(call.receive<JsonNode>())
+        if (forespørsel.kobling == null) {
             ApiPostGraderteAndreYtelserFeil.UGYLDIG_KOBLING.let { call.respondProblem(HttpStatusCode.BadRequest, it.title, it.name) }
             return@post
         }
 
-        valideringsfeil(GraderteAndreYtelserValidator.validerDager(dager))?.let { feil ->
+        valideringsfeil(GraderteAndreYtelserValidator.validerEndringer(forespørsel.endringer))?.let { feil ->
             call.respondProblem(HttpStatusCode.BadRequest, feil.title, feil.name)
             return@post
         }
 
-        val id = GraderteAndreYtelserId(ident, request.yrkesaktivitet.tilDomene(), request.organisasjonsnummer)
+        val id = GraderteAndreYtelserId(ident, forespørsel.yrkesaktivitet.tilDomene(), forespørsel.organisasjonsnummer)
         val resultat =
             medMdc(MdcKey.IDENTITETSNUMMER to ident.value) {
                 try {
@@ -118,9 +122,9 @@ internal fun Route.graderteAndreYtelserApi(
                         lagreEndring(
                             kontekst,
                             id,
-                            request.versjon?.let(::GraderteAndreYtelserVersjonId),
-                            kobling,
-                            dager,
+                            forespørsel.versjon,
+                            forespørsel.kobling,
+                            forespørsel.endringer,
                             saksbehandlerIdent,
                         )
                     }
@@ -130,9 +134,19 @@ internal fun Route.graderteAndreYtelserApi(
                 }
             }
         when (resultat) {
-            is EndringResultat.Lagret -> call.respond(ApiEndreGraderteAndreYtelserResponse(resultat.versjon))
+            is EndringResultat.Lagret ->
+                when (forespørsel.versjon) {
+                    is ForventetVersjon.VersjonId -> call.respond(ApiEndreGraderteAndreYtelserDagerResponse(resultat.versjonId.verdi))
+                    is ForventetVersjon.Sekvensnummer -> call.respond(HttpStatusCode.NoContent)
+                }
             EndringResultat.IngenEndringer ->
-                ApiPostGraderteAndreYtelserFeil.MANGLER_ENDRINGER.let { call.respondProblem(HttpStatusCode.BadRequest, it.title, it.name) }
+                when (forespørsel.versjon) {
+                    is ForventetVersjon.VersjonId ->
+                        ApiPostGraderteAndreYtelserFeil.MANGLER_ENDRINGER.let {
+                            call.respondProblem(HttpStatusCode.BadRequest, it.title, it.name)
+                        }
+                    is ForventetVersjon.Sekvensnummer -> call.respond(HttpStatusCode.NoContent)
+                }
             EndringResultat.UtdatertTilstand ->
                 ApiPostGraderteAndreYtelserFeil.UTDATERT_TILSTAND.let { call.respondProblem(HttpStatusCode.Conflict, it.title, it.name) }
         }
@@ -151,9 +165,80 @@ internal fun <T : Any> TransaksjonProvider<Transaksjonskontekst>.finnForVersjon(
     }
 }
 
+private val objectMapper = jacksonObjectMapper()
+
+private class Forespørsel(
+    val yrkesaktivitet: ApiYrkesaktivitetstype,
+    val organisasjonsnummer: String?,
+    val versjon: ForventetVersjon,
+    val kobling: Kobling?,
+    val endringer: List<Endring>,
+)
+
+// Det gamle formatet med dager og UUID som versjon, og det gamle svaret på det, gjelder til Speil sender endringer, se navikt/sas-issues#621
+private sealed interface ForventetVersjon {
+    fun gjelder(eksisterende: GraderteAndreYtelser?): Boolean
+
+    data class Sekvensnummer(
+        val verdi: Long?,
+    ) : ForventetVersjon {
+        override fun gjelder(eksisterende: GraderteAndreYtelser?) = verdi == eksisterende?.versjonsnummer
+
+        override fun toString() = verdi.toString()
+    }
+
+    data class VersjonId(
+        val verdi: GraderteAndreYtelserVersjonId?,
+    ) : ForventetVersjon {
+        override fun gjelder(eksisterende: GraderteAndreYtelser?) = verdi == eksisterende?.versjonId
+
+        override fun toString() = verdi?.verdi.toString()
+    }
+}
+
+private fun lesForespørsel(body: JsonNode): Forespørsel =
+    try {
+        if (body.has("endringer")) {
+            objectMapper.treeToValue(body, ApiEndreGraderteAndreYtelserRequest::class.java).tilForespørsel()
+        } else {
+            objectMapper.treeToValue(body, ApiEndreGraderteAndreYtelserDagerRequest::class.java).tilForespørsel()
+        }
+    } catch (feil: JacksonException) {
+        throw BadRequestException("Ugyldig request-body", feil)
+    }
+
+private fun ApiEndreGraderteAndreYtelserRequest.tilForespørsel() =
+    Forespørsel(
+        yrkesaktivitet = yrkesaktivitet,
+        organisasjonsnummer = organisasjonsnummer,
+        versjon = ForventetVersjon.Sekvensnummer(versjon),
+        kobling = kobling(behandlingId, vedtaksperiodeId),
+        endringer = endringer.map { it.tilDomene() },
+    )
+
+private fun ApiEndreGraderteAndreYtelserDagerRequest.tilForespørsel() =
+    Forespørsel(
+        yrkesaktivitet = yrkesaktivitet,
+        organisasjonsnummer = organisasjonsnummer,
+        versjon = ForventetVersjon.VersjonId(versjon?.let(::GraderteAndreYtelserVersjonId)),
+        kobling = kobling(behandlingId, vedtaksperiodeId),
+        endringer = endringerFraDager(dager.map { it.tilDomene() }),
+    )
+
+// I overgangen tar vi imot nøyaktig ett av feltene, se ADR 0030
+private fun kobling(
+    behandlingId: UUID?,
+    vedtaksperiodeId: UUID?,
+): Kobling? =
+    when {
+        behandlingId != null && vedtaksperiodeId == null -> Kobling.Behandling(behandlingId)
+        vedtaksperiodeId != null && behandlingId == null -> Kobling.Vedtaksperiode(vedtaksperiodeId)
+        else -> null
+    }
+
 private sealed interface EndringResultat {
     data class Lagret(
-        val versjon: UUID,
+        val versjonId: GraderteAndreYtelserVersjonId,
     ) : EndringResultat
 
     data object IngenEndringer : EndringResultat
@@ -164,23 +249,21 @@ private sealed interface EndringResultat {
 private fun lagreEndring(
     kontekst: Transaksjonskontekst,
     id: GraderteAndreYtelserId,
-    versjon: GraderteAndreYtelserVersjonId?,
+    versjon: ForventetVersjon,
     kobling: Kobling,
-    dager: List<GraderteAndreYtelserDag>,
+    endringer: List<Endring>,
     saksbehandlerIdent: NavIdent,
 ): EndringResultat {
     val eksisterende = kontekst.graderteAndreYtelser.finn(id)
-    val gjeldendeVersjon = eksisterende?.versjonId
-    if (versjon != gjeldendeVersjon) {
+    if (!versjon.gjelder(eksisterende)) {
         logger.info(
             "Versjonen i forespørselen matcher ikke gjeldende versjon av graderte andre ytelser",
-            "forespurtVersjon" to versjon?.verdi?.toString(),
-            "gjeldendeVersjon" to gjeldendeVersjon?.verdi?.toString(),
+            "forespurtVersjon" to versjon.toString(),
+            "gjeldendeVersjonsnummer" to eksisterende?.versjonsnummer?.toString(),
         )
         return EndringResultat.UtdatertTilstand
     }
 
-    val endringer = endringerFraDager(dager)
     val graderteAndreYtelser =
         if (eksisterende == null) {
             GraderteAndreYtelser.ny(id, endringer, saksbehandlerIdent)
@@ -189,8 +272,8 @@ private fun lagreEndring(
         }
     if (graderteAndreYtelser == null) {
         logger.info(
-            "Ingen endringer i graderte andre ytelser, avviser lagringen",
-            "versjon" to gjeldendeVersjon?.verdi?.toString(),
+            "Endringene har ingen virkning på graderte andre ytelser, lagrer ingenting",
+            "versjonsnummer" to eksisterende?.versjonsnummer?.toString(),
         )
         return EndringResultat.IngenEndringer
     }
@@ -225,7 +308,7 @@ private fun lagreEndring(
         "yrkesaktivitetstype" to id.yrkesaktivitet.name,
         "antallDager" to event.endringer.sumOf { it.datoer.size }.toString(),
     )
-    return EndringResultat.Lagret(event.versjonId.verdi)
+    return EndringResultat.Lagret(event.versjonId)
 }
 
 private fun valideringsfeil(resultat: GraderteAndreYtelserValidator.Resultat) =
@@ -235,7 +318,7 @@ private fun valideringsfeil(resultat: GraderteAndreYtelserValidator.Resultat) =
         GraderteAndreYtelserValidator.Resultat.GradUtenforGrenser -> ApiPostGraderteAndreYtelserFeil.GRAD_UTENFOR_GRENSER
         GraderteAndreYtelserValidator.Resultat.SumErIkke100 -> ApiPostGraderteAndreYtelserFeil.SUM_ER_IKKE_100
         GraderteAndreYtelserValidator.Resultat.ArbeidsgradOker -> ApiPostGraderteAndreYtelserFeil.ARBEIDSGRAD_OKER
-        GraderteAndreYtelserValidator.Resultat.YtelserManglerTrekk -> ApiPostGraderteAndreYtelserFeil.YTELSER_MANGLER_TREKK
+        GraderteAndreYtelserValidator.Resultat.ManglerYtelser -> ApiPostGraderteAndreYtelserFeil.MANGLER_YTELSER
         GraderteAndreYtelserValidator.Resultat.ManglerBegrunnelse -> ApiPostGraderteAndreYtelserFeil.MANGLER_BEGRUNNELSE
         GraderteAndreYtelserValidator.Resultat.OverlappendeDatoer -> ApiPostGraderteAndreYtelserFeil.OVERLAPPENDE_DATOER
     }
@@ -247,9 +330,9 @@ internal enum class ApiPostGraderteAndreYtelserFeil(
     GRAD_UTENFOR_GRENSER("En grad er utenfor tillatte grenser"),
     SUM_ER_IKKE_100("Sykdomsgrad, arbeidsgrad og andre ytelser må til sammen bli 100"),
     ARBEIDSGRAD_OKER("Arbeidsgraden kan ikke øke ved fordeling av andre ytelser"),
-    YTELSER_MANGLER_TREKK("Sykdomsgraden må være uendret når dagen ikke har andre ytelser"),
-    MANGLER_BEGRUNNELSE("Hver dag må ha en begrunnelse"),
-    OVERLAPPENDE_DATOER("Samme dato kan bare være med én gang"),
+    MANGLER_YTELSER("En ytelsesfordeling må ha minst én annen ytelse"),
+    MANGLER_BEGRUNNELSE("Hver endring må ha en begrunnelse"),
+    OVERLAPPENDE_DATOER("Samme dato kan bare være med i én endring"),
     UTDATERT_TILSTAND("Graderte andre ytelser er endret siden de ble hentet"),
     UGYLDIG_KOBLING("Forespørselen må ha nøyaktig ett av feltene behandlingId og vedtaksperiodeId"),
 }
@@ -258,22 +341,37 @@ internal enum class ApiPostGraderteAndreYtelserFeil(
 internal data class ApiEndreGraderteAndreYtelserRequest(
     val yrkesaktivitet: ApiYrkesaktivitetstype,
     val organisasjonsnummer: String?,
+    val versjon: Long?,
+    val behandlingId: UUID?,
+    val vedtaksperiodeId: UUID?,
+    val endringer: List<ApiGraderteAndreYtelserEndring>,
+)
+
+@Serializable
+internal data class ApiGraderteAndreYtelserEndring(
+    val datoer: List<LocalDate>,
+    val ytelsesfordeling: ApiYtelsesfordeling?,
+    val begrunnelse: String,
+)
+
+@Serializable
+internal data class ApiYtelsesfordeling(
+    val andreYtelserGrader: Map<ApiGraderteAndreYtelserType, Int>,
+    val sykdomsgrad: Int,
+    val arbeidsgrad: Int,
+    val sykdomsgradFørFordeling: Int,
+)
+
+private data class ApiEndreGraderteAndreYtelserDagerRequest(
+    val yrkesaktivitet: ApiYrkesaktivitetstype,
+    val organisasjonsnummer: String?,
     val versjon: UUID?,
-    // I overgangen tar vi imot nøyaktig ett av feltene, se ADR 0030
     val behandlingId: UUID?,
     val vedtaksperiodeId: UUID?,
     val dager: List<ApiGraderteAndreYtelserDag>,
-) {
-    fun kobling(): Kobling? =
-        when {
-            behandlingId != null && vedtaksperiodeId == null -> Kobling.Behandling(behandlingId)
-            vedtaksperiodeId != null && behandlingId == null -> Kobling.Vedtaksperiode(vedtaksperiodeId)
-            else -> null
-        }
-}
+)
 
-@Serializable
-internal data class ApiEndreGraderteAndreYtelserResponse(
+private data class ApiEndreGraderteAndreYtelserDagerResponse(
     val versjon: UUID,
 )
 
@@ -298,7 +396,10 @@ internal enum class ApiYrkesaktivitetstype {
 internal data class ApiGraderteAndreYtelser(
     val yrkesaktivitet: ApiYrkesaktivitetstype,
     val organisasjonsnummer: String?,
+    // Samme verdi som versjonId, fjernes når Speil leser versjonId, se navikt/sas-issues#621
     val versjon: UUID,
+    val versjonsnummer: Long,
+    val versjonId: UUID,
     val dager: List<ApiGraderteAndreYtelserDag>,
     val events: List<ApiGraderteAndreYtelserEvent>,
 )
@@ -316,6 +417,8 @@ internal data class ApiGraderteAndreYtelserDag(
 @Serializable
 internal data class ApiGraderteAndreYtelserEvent(
     val versjon: UUID,
+    val versjonsnummer: Long,
+    val versjonId: UUID,
     val tidspunkt: LocalDateTime,
     val utfortAvSaksbehandlerIdent: String,
     val dager: List<ApiGraderteAndreYtelserEndretDag>,
@@ -340,6 +443,8 @@ private fun GraderteAndreYtelser.tilApi() =
         yrkesaktivitet = id.yrkesaktivitet.tilApi(),
         organisasjonsnummer = id.organisasjonsnummer,
         versjon = versjonId.verdi,
+        versjonsnummer = versjonsnummer,
+        versjonId = versjonId.verdi,
         dager =
             dager.toSortedMap().map { (dato, fordeling) ->
                 ApiGraderteAndreYtelserDag(
@@ -357,6 +462,8 @@ private fun GraderteAndreYtelser.tilApi() =
 private fun SaksbehandlerEndretGraderteAndreYtelserEvent.tilApi(endredeDager: List<GraderteAndreYtelserEndretDag>) =
     ApiGraderteAndreYtelserEvent(
         versjon = versjonId.verdi,
+        versjonsnummer = sekvensnummer,
+        versjonId = versjonId.verdi,
         tidspunkt = tidspunkt.atZone(ZoneId.of("Europe/Oslo")).toLocalDateTime(),
         utfortAvSaksbehandlerIdent = utførtAvSaksbehandlerIdent.value,
         dager = endredeDager.map { it.tilApi() },
@@ -402,6 +509,21 @@ private fun ApiGraderteAndreYtelserDag.tilDomene() =
         sykdomsgrad = sykdomsgrad,
         arbeidsgrad = arbeidsgrad,
         sykdomsgradFørFordeling = sykdomsgradFørFordeling,
+        begrunnelse = begrunnelse,
+    )
+
+private fun ApiGraderteAndreYtelserEndring.tilDomene() =
+    Endring(
+        datoer = datoer.toSortedSet(),
+        ytelsesfordeling =
+            ytelsesfordeling?.let {
+                Ytelsesfordeling(
+                    andreYtelserGrader = it.andreYtelserGrader.mapKeys { (type, _) -> type.tilDomene() },
+                    sykdomsgrad = it.sykdomsgrad,
+                    arbeidsgrad = it.arbeidsgrad,
+                    sykdomsgradFørFordeling = it.sykdomsgradFørFordeling,
+                )
+            },
         begrunnelse = begrunnelse,
     )
 

@@ -1,34 +1,39 @@
 package no.nav.helse.sykepenger.andreytelser
 
 object GraderteAndreYtelserValidator {
-    fun validerDager(dager: List<GraderteAndreYtelserDag>): Resultat {
-        if (dager.isEmpty()) {
+    fun validerEndringer(endringer: List<Endring>): Resultat {
+        if (endringer.isEmpty() || endringer.any { it.datoer.isEmpty() }) {
             return Resultat.ManglerEndringer
         }
-        if (dager.map { it.dato }.toSet().size != dager.size) {
+        val datoer = endringer.flatMap { it.datoer }
+        if (datoer.toSet().size != datoer.size) {
             return Resultat.OverlappendeDatoer
         }
-        return dager.firstNotNullOfOrNull(::validerDag) ?: Resultat.OK
+        return endringer.firstNotNullOfOrNull(::validerEndring) ?: Resultat.OK
     }
 
-    private fun validerDag(dag: GraderteAndreYtelserDag): Resultat? {
-        val førFordeling = dag.sykdomsgradFørFordeling
-        val ytelser = dag.andreYtelserGrader.values
+    private fun validerEndring(endring: Endring): Resultat? =
+        if (endring.begrunnelse.isBlank()) {
+            Resultat.ManglerBegrunnelse
+        } else {
+            endring.ytelsesfordeling?.let(::validerYtelsesfordeling)
+        }
+
+    private fun validerYtelsesfordeling(fordeling: Ytelsesfordeling): Resultat? {
+        val førFordeling = fordeling.sykdomsgradFørFordeling
+        val ytelser = fordeling.andreYtelserGrader.values
         return when {
-            dag.begrunnelse.isBlank() -> Resultat.ManglerBegrunnelse
+            ytelser.isEmpty() -> Resultat.ManglerYtelser
 
             førFordeling !in 1..100 ||
                 ytelser.any { it !in 1..99 } ||
-                dag.sykdomsgrad !in 1..førFordeling ||
-                dag.arbeidsgrad < 0 -> Resultat.GradUtenforGrenser
+                fordeling.sykdomsgrad !in 1..førFordeling ||
+                fordeling.arbeidsgrad < 0 -> Resultat.GradUtenforGrenser
 
-            dag.sykdomsgrad + dag.arbeidsgrad + ytelser.sum() != 100 -> Resultat.SumErIkke100
-
-            // Følger egentlig av reglene over og under, men gir en mer presis feil når saksbehandler fjerner ytelsene
-            ytelser.isEmpty() && dag.sykdomsgrad != førFordeling -> Resultat.YtelserManglerTrekk
+            fordeling.sykdomsgrad + fordeling.arbeidsgrad + ytelser.sum() != 100 -> Resultat.SumErIkke100
 
             // Arbeidsgraden før fordeling er 100 - sykdomsgradFørFordeling, og ytelsene kan bare trekke den ned
-            dag.arbeidsgrad > 100 - førFordeling -> Resultat.ArbeidsgradOker
+            fordeling.arbeidsgrad > 100 - førFordeling -> Resultat.ArbeidsgradOker
 
             else -> null
         }
@@ -45,7 +50,7 @@ object GraderteAndreYtelserValidator {
 
         data object ArbeidsgradOker : Resultat
 
-        data object YtelserManglerTrekk : Resultat
+        data object ManglerYtelser : Resultat
 
         data object ManglerBegrunnelse : Resultat
 

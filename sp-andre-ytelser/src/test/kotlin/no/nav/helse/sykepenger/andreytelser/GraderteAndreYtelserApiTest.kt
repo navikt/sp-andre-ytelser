@@ -83,6 +83,8 @@ internal class GraderteAndreYtelserApiTest {
                 "yrkesaktivitet": "ARBEIDSTAKER",
                 "organisasjonsnummer": "$organisasjonsnummer",
                 "versjon": "${andreEvent.versjonId.verdi}",
+                "versjonsnummer": 2,
+                "versjonId": "${andreEvent.versjonId.verdi}",
                 "dager": [
                   { "dato": "2024-09-12", "andreYtelserGrader": { "SVANGERSKAPSPENGER": 66 }, "sykdomsgrad": 34, "arbeidsgrad": 0, "sykdomsgradFørFordeling": 100, "begrunnelse": "en begrunnelse" },
                   { "dato": "2024-09-13", "andreYtelserGrader": { "SVANGERSKAPSPENGER": 50 }, "sykdomsgrad": 30, "arbeidsgrad": 20, "sykdomsgradFørFordeling": 80, "begrunnelse": "ny dokumentasjon" }
@@ -90,6 +92,8 @@ internal class GraderteAndreYtelserApiTest {
                 "events": [
                   {
                     "versjon": "${førsteEvent.versjonId.verdi}",
+                    "versjonsnummer": 1,
+                    "versjonId": "${førsteEvent.versjonId.verdi}",
                     "utfortAvSaksbehandlerIdent": "$saksbehandlerIdent",
                     "dager": [
                       {
@@ -104,6 +108,8 @@ internal class GraderteAndreYtelserApiTest {
                   },
                   {
                     "versjon": "${andreEvent.versjonId.verdi}",
+                    "versjonsnummer": 2,
+                    "versjonId": "${andreEvent.versjonId.verdi}",
                     "utfortAvSaksbehandlerIdent": "$saksbehandlerIdent",
                     "dager": [
                       {
@@ -182,12 +188,16 @@ internal class GraderteAndreYtelserApiTest {
               "yrkesaktivitet": "ARBEIDSTAKER",
               "organisasjonsnummer": "$organisasjonsnummer",
               "versjon": "$førsteVersjon",
+              "versjonsnummer": 1,
+              "versjonId": "$førsteVersjon",
               "dager": [
                 { "dato": "2024-09-12", "andreYtelserGrader": { "SVANGERSKAPSPENGER": 66 }, "sykdomsgrad": 34, "arbeidsgrad": 0, "sykdomsgradFørFordeling": 100, "begrunnelse": "en begrunnelse" }
               ],
               "events": [
                 {
                   "versjon": "$førsteVersjon",
+                  "versjonsnummer": 1,
+                  "versjonId": "$førsteVersjon",
                   "utfortAvSaksbehandlerIdent": "$saksbehandlerIdent",
                   "dager": [
                     {
