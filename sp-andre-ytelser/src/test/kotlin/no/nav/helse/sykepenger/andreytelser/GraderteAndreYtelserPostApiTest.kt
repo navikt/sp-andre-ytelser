@@ -106,7 +106,37 @@ internal class GraderteAndreYtelserPostApiTest {
             assertEquals(true, it["kreverTotrinnsvurdering"].asBoolean())
             assertEquals(event.tidspunkt, Instant.parse(it["tidspunkt"].asString()))
             assertEquals(behandlingId, it.uuid("behandlingId"))
+            assertTrue(it.path("vedtaksperiodeId").isMissingNode)
         }
+    }
+
+    @Test
+    fun `saksbehandlerhandling får vedtaksperiodeId når forespørselen har det`() {
+        val vedtaksperiodeId = UUID.randomUUID()
+
+        val svar = send(request(versjon = null, dager = listOf(dag(23 sep 2024)), behandlingId = null, vedtaksperiodeId = vedtaksperiodeId))
+
+        assertEquals(HttpStatusCode.OK, svar.status)
+        saksbehandlerhandlinger().single().also {
+            assertEquals(vedtaksperiodeId, it.uuid("vedtaksperiodeId"))
+            assertTrue(it.path("behandlingId").isMissingNode)
+        }
+    }
+
+    @Test
+    fun `avviser forespørsel med både behandlingId og vedtaksperiodeId`() {
+        val svar = send(request(versjon = null, dager = listOf(dag(23 sep 2024)), behandlingId = UUID.randomUUID(), vedtaksperiodeId = UUID.randomUUID()))
+
+        assertFeil(svar, "UGYLDIG_KOBLING")
+        assertIngentingLagret()
+    }
+
+    @Test
+    fun `avviser forespørsel uten behandlingId og vedtaksperiodeId`() {
+        val svar = send(request(versjon = null, dager = listOf(dag(23 sep 2024)), behandlingId = null, vedtaksperiodeId = null))
+
+        assertFeil(svar, "UGYLDIG_KOBLING")
+        assertIngentingLagret()
     }
 
     @Test
@@ -461,13 +491,15 @@ internal class GraderteAndreYtelserPostApiTest {
         dager: List<Dag>,
         yrkesaktivitet: String = "ARBEIDSTAKER",
         organisasjonsnummer: String? = this.organisasjonsnummer,
-        behandlingId: UUID = UUID.randomUUID(),
+        behandlingId: UUID? = UUID.randomUUID(),
+        vedtaksperiodeId: UUID? = null,
     ) = """
         {
           "yrkesaktivitet": "$yrkesaktivitet",
           "organisasjonsnummer": ${organisasjonsnummer?.let { "\"$it\"" }},
           "versjon": ${versjon?.let { "\"$it\"" }},
-          "behandlingId": "$behandlingId",
+          ${behandlingId?.let { "\"behandlingId\": \"$it\"," }.orEmpty()}
+          ${vedtaksperiodeId?.let { "\"vedtaksperiodeId\": \"$it\"," }.orEmpty()}
           "dager": [${dager.joinToString(",") { it.json() }}]
         }
         """.trimIndent()

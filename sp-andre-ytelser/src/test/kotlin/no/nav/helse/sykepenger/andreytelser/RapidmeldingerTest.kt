@@ -54,7 +54,7 @@ internal class RapidmeldingerTest {
                     handlingType = HandlingType.GRADERTE_ANDRE_YTELSER_ENDRET,
                     kreverTotrinnsvurdering = true,
                     tidspunkt = Instant.parse("2024-01-01T12:00:00Z"),
-                    behandlingId = behandlingId,
+                    kobling = Kobling.Behandling(behandlingId),
                 ),
             )
 
@@ -66,7 +66,29 @@ internal class RapidmeldingerTest {
         assertEquals(true, melding.path("kreverTotrinnsvurdering").asBoolean())
         assertEquals(Instant.parse("2024-01-01T12:00:00Z"), Instant.parse(melding.path("tidspunkt").asString()))
         assertEquals(behandlingId.toString(), melding.path("behandlingId").asString())
+        assertTrue(melding.path("vedtaksperiodeId").isMissingNode)
         assertTrue(melding.path("skjæringstidspunkt").isMissingNode)
+    }
+
+    @Test
+    fun `saksbehandlerhandling koblet til en vedtaksperiode har vedtaksperiodeId og ikke behandlingId`() {
+        val vedtaksperiodeId = UUID.randomUUID()
+
+        val melding =
+            les(
+                saksbehandlerhandling(
+                    identitetsnummer = identitetsnummer,
+                    saksbehandlerIdent = lagNavIdent(),
+                    handlingId = UUID.randomUUID(),
+                    handlingType = HandlingType.GRADERTE_ANDRE_YTELSER_ENDRET,
+                    kreverTotrinnsvurdering = true,
+                    tidspunkt = Instant.parse("2024-01-01T12:00:00Z"),
+                    kobling = Kobling.Vedtaksperiode(vedtaksperiodeId),
+                ),
+            )
+
+        assertEquals(vedtaksperiodeId.toString(), melding.path("vedtaksperiodeId").asString())
+        assertTrue(melding.path("behandlingId").isMissingNode)
     }
 
     private fun les(melding: String) = jacksonObjectMapper().readTree(melding)

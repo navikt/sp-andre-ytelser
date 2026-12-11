@@ -20,6 +20,7 @@ import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserType
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserValidator
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserVersjonId
 import no.nav.helse.sykepenger.andreytelser.HandlingType
+import no.nav.helse.sykepenger.andreytelser.Kobling
 import no.nav.helse.sykepenger.andreytelser.SaksbehandlerEndretGraderteAndreYtelserEvent
 import no.nav.helse.sykepenger.andreytelser.SamtidigEndringException
 import no.nav.helse.sykepenger.andreytelser.TransaksjonProvider
@@ -98,6 +99,11 @@ internal fun Route.graderteAndreYtelserApi(
         val saksbehandlerIdent = call.principal<SaksbehandlerPrincipal>()!!.saksbehandler.navIdent
         val request = call.receive<ApiEndreGraderteAndreYtelserRequest>()
         val dager = request.dager.map { it.tilDomene() }
+        val kobling = request.kobling()
+        if (kobling == null) {
+            ApiPostGraderteAndreYtelserFeil.UGYLDIG_KOBLING.let { call.respondProblem(HttpStatusCode.BadRequest, it.title, it.name) }
+            return@post
+        }
 
         valideringsfeil(GraderteAndreYtelserValidator.validerDager(dager))?.let { feil ->
             call.respondProblem(HttpStatusCode.BadRequest, feil.title, feil.name)
@@ -109,7 +115,14 @@ internal fun Route.graderteAndreYtelserApi(
             medMdc(MdcKey.IDENTITETSNUMMER to ident.value) {
                 try {
                     transaksjonProvider.transaksjon { kontekst ->
-                        lagreEndring(kontekst, id, request, dager, saksbehandlerIdent)
+                        lagreEndring(
+                            kontekst,
+                            id,
+                            request.versjon?.let(::GraderteAndreYtelserVersjonId),
+                            kobling,
+                            dager,
+                            saksbehandlerIdent,
+                        )
                     }
                 } catch (_: SamtidigEndringException) {
                     logger.info("En annen lagret graderte andre ytelser samtidig, avviser endringen")
@@ -151,17 +164,18 @@ private sealed interface EndringResultat {
 private fun lagreEndring(
     kontekst: Transaksjonskontekst,
     id: GraderteAndreYtelserId,
-    request: ApiEndreGraderteAndreYtelserRequest,
+    versjon: GraderteAndreYtelserVersjonId?,
+    kobling: Kobling,
     dager: List<GraderteAndreYtelserDag>,
     saksbehandlerIdent: NavIdent,
 ): EndringResultat {
     val eksisterende = kontekst.graderteAndreYtelser.finn(id)
-    val gjeldendeVersjon = eksisterende?.versjonId?.verdi
-    if (request.versjon != gjeldendeVersjon) {
+    val gjeldendeVersjon = eksisterende?.versjonId
+    if (versjon != gjeldendeVersjon) {
         logger.info(
             "Versjonen i forespørselen matcher ikke gjeldende versjon av graderte andre ytelser",
-            "forespurtVersjon" to request.versjon?.toString(),
-            "gjeldendeVersjon" to gjeldendeVersjon?.toString(),
+            "forespurtVersjon" to versjon?.verdi?.toString(),
+            "gjeldendeVersjon" to gjeldendeVersjon?.verdi?.toString(),
         )
         return EndringResultat.UtdatertTilstand
     }
@@ -176,7 +190,7 @@ private fun lagreEndring(
     if (graderteAndreYtelser == null) {
         logger.info(
             "Ingen endringer i graderte andre ytelser, avviser lagringen",
-            "versjon" to gjeldendeVersjon?.toString(),
+            "versjon" to gjeldendeVersjon?.verdi?.toString(),
         )
         return EndringResultat.IngenEndringer
     }
@@ -192,7 +206,7 @@ private fun lagreEndring(
             handlingType = HandlingType.GRADERTE_ANDRE_YTELSER_ENDRET,
             kreverTotrinnsvurdering = true,
             tidspunkt = event.tidspunkt,
-            behandlingId = request.behandlingId,
+            kobling = kobling,
         ),
     )
     kontekst.outbox.leggTil(
@@ -237,6 +251,7 @@ internal enum class ApiPostGraderteAndreYtelserFeil(
     MANGLER_BEGRUNNELSE("Hver dag må ha en begrunnelse"),
     OVERLAPPENDE_DATOER("Samme dato kan bare være med én gang"),
     UTDATERT_TILSTAND("Graderte andre ytelser er endret siden de ble hentet"),
+    UGYLDIG_KOBLING("Forespørselen må ha nøyaktig ett av feltene behandlingId og vedtaksperiodeId"),
 }
 
 @Serializable
@@ -244,9 +259,18 @@ internal data class ApiEndreGraderteAndreYtelserRequest(
     val yrkesaktivitet: ApiYrkesaktivitetstype,
     val organisasjonsnummer: String?,
     val versjon: UUID?,
-    val behandlingId: UUID,
+    // I overgangen tar vi imot nøyaktig ett av feltene, se ADR 0030
+    val behandlingId: UUID?,
+    val vedtaksperiodeId: UUID?,
     val dager: List<ApiGraderteAndreYtelserDag>,
-)
+) {
+    fun kobling(): Kobling? =
+        when {
+            behandlingId != null && vedtaksperiodeId == null -> Kobling.Behandling(behandlingId)
+            vedtaksperiodeId != null && behandlingId == null -> Kobling.Vedtaksperiode(vedtaksperiodeId)
+            else -> null
+        }
+}
 
 @Serializable
 internal data class ApiEndreGraderteAndreYtelserResponse(
