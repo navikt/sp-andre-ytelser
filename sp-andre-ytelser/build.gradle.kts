@@ -39,3 +39,10 @@ dependencies {
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.mock.oauth2.server)
 }
+
+tasks.register<JavaExec>("runLocal") {
+    group = "application"
+    description = "Kjører LocalApp på port 8484"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "no.nav.helse.sykepenger.andreytelser.LocalAppKt"
+}

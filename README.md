@@ -40,8 +40,8 @@ Meldingene til rapiden lagres ferdig serialisert i outboxen, i samme transaksjon
 
 ## Kjøre lokalt
 
-Kjør `main` i `LocalApp.kt` (under `src/test`) fra IntelliJ. Appen starter på port 8484 med data i minnet, uten
-innlogging og tilgangskontroll:
+Kjør `./gradlew :sp-andre-ytelser:runLocal`, eller `main` i `LocalApp.kt` (under `src/test`) fra IntelliJ. Appen
+starter på port 8484 med data i minnet, uten innlogging og tilgangskontroll:
 
 - OpenAPI: http://localhost:8484/api/openapi.json (Speil genererer klienten sin herfra med orval)
 - Swagger UI: http://localhost:8484/api/swagger
