@@ -34,7 +34,7 @@ internal fun saksbehandlerhandling(
     handlingType: HandlingType,
     kreverTotrinnsvurdering: Boolean,
     tidspunkt: Instant,
-    kobling: Kobling,
+    vedtaksperiodeId: UUID,
 ): String =
     JsonMessage
         .newMessage(
@@ -46,20 +46,7 @@ internal fun saksbehandlerhandling(
                 "handlingType" to handlingType.name,
                 "kreverTotrinnsvurdering" to kreverTotrinnsvurdering,
                 "tidspunkt" to tidspunkt,
-                when (kobling) {
-                    is Kobling.Behandling -> "behandlingId" to kobling.behandlingId
-                    is Kobling.Vedtaksperiode -> "vedtaksperiodeId" to kobling.vedtaksperiodeId
-                },
+                // Spesialist finner behandlingen selv ut fra vedtaksperioden (ADR 0030)
+                "vedtaksperiodeId" to vedtaksperiodeId,
             ),
         ).toJson()
-
-// Spesialist finner behandlingen selv når handlingen er koblet til vedtaksperioden (ADR 0030)
-internal sealed interface Kobling {
-    data class Behandling(
-        val behandlingId: UUID,
-    ) : Kobling
-
-    data class Vedtaksperiode(
-        val vedtaksperiodeId: UUID,
-    ) : Kobling
-}

@@ -21,7 +21,6 @@ import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserType
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserValidator
 import no.nav.helse.sykepenger.andreytelser.GraderteAndreYtelserVersjonId
 import no.nav.helse.sykepenger.andreytelser.HandlingType
-import no.nav.helse.sykepenger.andreytelser.Kobling
 import no.nav.helse.sykepenger.andreytelser.SaksbehandlerEndretGraderteAndreYtelserEvent
 import no.nav.helse.sykepenger.andreytelser.SamtidigEndringException
 import no.nav.helse.sykepenger.andreytelser.TransaksjonProvider
@@ -222,7 +221,7 @@ private fun lagreEndring(
             handlingType = HandlingType.GRADERTE_ANDRE_YTELSER_ENDRET,
             kreverTotrinnsvurdering = true,
             tidspunkt = event.tidspunkt,
-            kobling = Kobling.Vedtaksperiode(vedtaksperiodeId),
+            vedtaksperiodeId = vedtaksperiodeId,
         ),
     )
     kontekst.outbox.leggTil(
