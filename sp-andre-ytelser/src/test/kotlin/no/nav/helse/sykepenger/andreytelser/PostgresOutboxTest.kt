@@ -31,7 +31,7 @@ internal class PostgresOutboxTest {
     }
 
     @Test
-    fun `publiseringsjobben fra sykepenger-libs publiserer meldingene i rekkefølge med identitetsnummeret som nøkkel`() {
+    fun `publiseringsjobben fra sp-libs publiserer meldingene i rekkefølge med identitetsnummeret som nøkkel`() {
         val meldinger = (1..3).map { endret(fom = it jan 2024) }
         sessionOf(testDatabase.dataSource).use { session ->
             session.transaction { transaksjon ->

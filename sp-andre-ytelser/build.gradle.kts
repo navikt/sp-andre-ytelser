@@ -1,5 +1,5 @@
 plugins {
-    id("no.nav.sykepenger.deployable")
+    id("no.nav.sykepenger.gradle-plugins.deployable")
     // Brukes bare av OpenAPI-generatoren, som leser skjemaene fra kotlinx-serializerne. Selve JSON-en lages av Jackson.
     alias(libs.plugins.kotlin.serialization)
 }
@@ -15,11 +15,11 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.bundles.smiley4.ktor.openapi.tools)
     implementation(libs.rapids.and.rivers)
-    implementation(libs.sykepengerLibs.ktor.auth)
-    implementation(libs.sykepengerLibs.leader.election)
-    implementation(libs.sykepengerLibs.logging)
-    implementation(libs.sykepengerLibs.outbox)
-    implementation(libs.sykepengerLibs.postgres)
+    implementation(libs.sp.libs.ktor.auth)
+    implementation(libs.sp.libs.leader.election)
+    implementation(libs.sp.libs.logging)
+    implementation(libs.sp.libs.outbox)
+    implementation(libs.sp.libs.postgres)
     implementation(libs.ktor.server.call.id)
     implementation(libs.ktor.server.call.logging)
     implementation(libs.ktor.server.content.negotiation)
@@ -31,10 +31,10 @@ dependencies {
     implementation(libs.tbd.libs.populasjonstilgangskontroll.provider.tilgangsmaskinen)
     implementation(project(":migreringer"))
 
-    testImplementation(libs.sykepengerLibs.testing)
+    testImplementation(libs.sp.libs.testing)
     testImplementation(libs.tbd.libs.rapids.and.rivers.test)
     testImplementation(libs.testcontainers.kafka)
-    testImplementation(testFixtures(libs.sykepengerLibs.postgres))
+    testImplementation(testFixtures(libs.sp.libs.postgres))
     testImplementation(libs.ktor.server.cio)
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.mock.oauth2.server)

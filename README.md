@@ -35,7 +35,7 @@ Testene bruker Testcontainers og trenger Docker.
 ## Outbox og leader election
 
 Appen kjører med to replikaer. Begge håndterer HTTP-kall og behov fra Kafka, men bare leader publiserer fra outboxen.
-Appen bruker modulene `leader-election` og `outbox` fra [sykepenger-libs](https://github.com/navikt/sykepenger-libs).
+Appen bruker modulene `sp-libs-leader-election` og `sp-libs-outbox` fra [sp-libs](https://github.com/navikt/sp-libs).
 Meldingene til rapiden lagres ferdig serialisert i outboxen, i samme transaksjon som endringen.
 
 ## Kjøre lokalt
