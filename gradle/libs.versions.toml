@@ -4,7 +4,7 @@ tbd-libs = "20261213.0952"
 sykepengerGradlePlugins = "20261214.0829"
 sp-libs = "20261213.1335"
 testcontainers = "2.0.5"
-ktor = "3.6.2"
+ktor = "3.6.3"
 kotlinx-coroutines = "1.11.0"
 # Må følge Kotlin-versjonen som no.nav.sykepenger.gradle-plugins.kotlin-pluginen bruker
 kotlin = "2.5.0"
